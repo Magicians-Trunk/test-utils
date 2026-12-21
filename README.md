@@ -99,6 +99,10 @@ To run the tests, run this command. The tests need 100% coverage.
 ```
 vp run test
 ```
+To run the live checks, run this command. One runs `affected-packages` with the real git, in a temporary repository. The other runs the slop check with the repository's `.aislop/config.yml` on samples that break the TypeScript idioms. It shows that the config turns on each aislop rule that holds one. CI runs no live check.
+```
+vp run live:check
+```
 To build the package, run this command:
 ```
 vp run build
