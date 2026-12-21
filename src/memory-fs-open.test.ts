@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { memoryFs } from './memory-fs.ts';
 
@@ -160,4 +161,51 @@ describe('memoryFs, by the flags of an open file', () => {
       expect(pieces).toEqual(['ab', 'cd', 'e', '']);
     },
   );
+
+  it('takes the bits of node:fs in the place of a flag, and null as r', async () => {
+    const { O_APPEND, O_CREAT, O_EXCL, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY } = constants;
+    const disk = memoryFs();
+    const made = await disk.calls.open('/f', O_CREAT | O_EXCL | O_WRONLY, 0o600);
+    await made.writeFile('one');
+    expect(await codeOf(readOf(made))).toBe('EBADF');
+    expect(disk.stats('/f').mode).toBe(0o100600);
+    expect(await codeOf(disk.calls.open('/f', O_CREAT | O_EXCL | O_WRONLY))).toBe('EEXIST');
+    for (const flags of [O_RDONLY, null]) {
+      const read = await disk.calls.open('/f', flags);
+      expect(await readOf(read)).toBe('one');
+      expect(await codeOf(read.writeFile('x'))).toBe('EBADF');
+      expect(await codeOf(disk.calls.open('/none', flags))).toBe('ENOENT');
+      expect(disk.syncCalls.openSync('/f', flags)).toEqual(expect.any(Number));
+    }
+    await (await disk.calls.open('/f', O_WRONLY | O_APPEND)).writeFile('two');
+    const both = await disk.calls.open('/f', O_RDWR | O_EXCL);
+    await both.writeFile('ONE');
+    expect(await readOf(both)).toBe('ONEtwo');
+    await disk.calls.open('/f', O_RDONLY | O_TRUNC);
+    expect(disk.text('/f')).toBe('');
+    expect(await codeOf(disk.calls.open('/', O_RDONLY | O_TRUNC))).toBe('EISDIR');
+    expect(await codeOf(disk.calls.open('/f', O_WRONLY | O_RDWR))).toBe('EINVAL');
+  });
+
+  it('refuses with the bits a link that it may not follow, and a file where only a folder may be', async () => {
+    const disk = memoryFs();
+    disk.write('/f', 'one');
+    disk.link('f', '/l');
+    expect(await codeOf(disk.calls.open('/l', constants.O_NOFOLLOW))).toBe('ELOOP');
+    expect(await readOf(await disk.calls.open('/f', constants.O_NOFOLLOW))).toBe('one');
+    expect(await codeOf(disk.calls.open('/f', constants.O_DIRECTORY))).toBe('ENOTDIR');
+    expect(await codeOf(disk.calls.open('/', constants.O_DIRECTORY))).toBe('no refusal');
+  });
+
+  it('follows the bits and null as the flag of writeFile', async () => {
+    const { O_CREAT, O_EXCL, O_WRONLY } = constants;
+    const disk = memoryFs();
+    const flag = O_CREAT | O_EXCL | O_WRONLY;
+    await disk.calls.writeFile('/f', 'one', { flag });
+    expect(await codeOf(disk.calls.writeFile('/f', 'two', { flag }))).toBe('EEXIST');
+    await disk.calls.appendFile('/f', 'two', { flag: null });
+    expect(disk.text('/f')).toBe('onetwo');
+    await disk.calls.writeFile('/f', 'three', { flag: null });
+    expect(disk.text('/f')).toBe('three');
+  });
 });

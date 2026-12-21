@@ -12,7 +12,7 @@
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { COPYFILE_EXCL, MAY, readAs, refused, statsOf } from './memory-fs-entry.ts';
 import { openOn } from './memory-fs-open.ts';
-import type { OpenFile } from './memory-fs-open.ts';
+import type { OpenFile, OpenFlags } from './memory-fs-open.ts';
 import { EntryTree } from './memory-fs-tree.ts';
 import type {
   ReadOptions,
@@ -203,7 +203,7 @@ export class MemoryFs {
     /** As `copyFile`: copies a file, and with `COPYFILE_EXCL` refuses one there already. */
     copyFile: async (from: string, to: string, flags = 0) => this.copy(from, to, flags),
     /** As `open`: the file at `path`, opened as `flags` say, with `mode` for a new one. */
-    open: async (path: string, flags?: string, mode?: number) => {
+    open: async (path: string, flags?: OpenFlags, mode?: number) => {
       const file = openOn(this.tree, path, flags, mode);
       return {
         /** Writes where the last write ended, or at the end with the flag `a`. */
@@ -240,7 +240,7 @@ export class MemoryFs {
   /** The calls of `node:fs` that a JSON file's save, a read a piece at a time and a link make. */
   readonly syncCalls = {
     /** As `openSync`: opens the file at `path` as `flags` say, and gives its file descriptor. */
-    openSync: (path: string, flags?: string, mode?: number) => {
+    openSync: (path: string, flags?: OpenFlags, mode?: number) => {
       const file = openOn(this.tree, path, flags, mode);
       this.lastDescriptor += 1;
       this.descriptors.set(this.lastDescriptor, file);
@@ -292,12 +292,12 @@ export class MemoryFs {
 
   /** Writes a file in a folder that is there, as `writeFile` does. */
   write(path: string, held: Uint8Array | string, options?: WriteOptions): void {
-    openOn(this.tree, path, options?.flag ?? 'w', options?.mode).write(held);
+    openOn(this.tree, path, options?.flag || 'w', options?.mode).write(held);
   }
 
   /** Adds to the end of a file, or makes it with what it holds, as `appendFile` does. */
   append(path: string, held: Uint8Array | string, options?: WriteOptions): void {
-    this.write(path, held, { ...options, flag: options?.flag ?? 'a' });
+    this.write(path, held, { ...options, flag: options?.flag || 'a' });
   }
 
   /** Makes a link at a path where nothing is, to where it leads. */

@@ -26,6 +26,7 @@ import type {
   StatOptions,
   WriteOptions,
 } from './memory-fs-entry.ts';
+import type { OpenFlags } from './memory-fs-open.ts';
 import { MemoryFs } from './memory-fs.ts';
 
 type Call = (...args: never[]) => unknown;
@@ -150,7 +151,7 @@ export class MemoryDisk {
    * Opens the file at `path`, as `open` does. The write stream of its handle writes each chunk as it
    * comes. A chunk for a file that went meanwhile goes nowhere, as a write to a removed file does.
    */
-  private async open(path: string, flags?: string, mode?: number) {
+  private async open(path: string, flags?: OpenFlags, mode?: number) {
     const file = await this.disk.calls.open(path, flags, mode);
     return {
       ...file,
@@ -232,7 +233,7 @@ export class MemoryDisk {
       ...this.disk.calls,
       link: async (existing: string, made: string) => this.disk.hardLink(existing, made),
       mkdtemp: async (prefix: string) => this.mkdtemp(prefix),
-      open: async (path: string, flags?: string, mode?: number) => this.open(path, flags, mode),
+      open: async (path: string, flags?: OpenFlags, mode?: number) => this.open(path, flags, mode),
       cp: async (from: string, to: string, options?: CopyOptions) =>
         this.cp(real, from, to, options),
       copyFile: async (from: string | URL, to: string, flags?: number) =>
@@ -277,7 +278,7 @@ export class MemoryDisk {
   }
 
   /** Opens a file, and keeps its descriptor so that a call on it reaches the disk. */
-  private openSync(path: string, flags?: string, mode?: number): number {
+  private openSync(path: string, flags?: OpenFlags, mode?: number): number {
     const descriptor = this.disk.syncCalls.openSync(path, flags, mode);
     this.descriptors.add(descriptor);
     return descriptor;
@@ -316,7 +317,8 @@ export class MemoryDisk {
       readFileSync: (path: string, options?: ReadOptions) => readAs(this.disk.bytes(path), options),
       writeFileSync: (at: string | number, held: Uint8Array | string, options?: WriteOptions) =>
         this.writeFileSync(at, held, options),
-      openSync: (path: string, flags?: string, mode?: number) => this.openSync(path, flags, mode),
+      openSync: (path: string, flags?: OpenFlags, mode?: number) =>
+        this.openSync(path, flags, mode),
       fsyncSync: () => {},
       closeSync: (descriptor: number) => {
         this.disk.syncCalls.closeSync(descriptor);

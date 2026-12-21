@@ -65,7 +65,7 @@ export interface RmOptions {
 /** What `writeFile` takes: the mode of a file it makes, and the flag it opens the file with. */
 export interface WriteOptions {
   mode?: number;
-  flag?: string;
+  flag?: string | number | null;
 }
 
 /** What `readFile` takes after its path: an encoding, alone or in its options, or none. */
