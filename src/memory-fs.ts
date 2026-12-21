@@ -127,7 +127,7 @@ export class MemoryFs {
 
   /**
    * Moves what is at a path, and all under it, to another, as `rename` does. A move of a path to
-   * itself changes nothing, and a folder can't go into itself.
+   * itself, or to another name of the same file, changes nothing, and a folder can't go into itself.
    */
   private move(from: string, to: string): void {
     const { at, entry } = this.tree.found(from, 'rename', false);
@@ -304,6 +304,24 @@ export class MemoryFs {
     }
     this.tree.mayChange(at, 'symlink', path);
     this.tree.make(at, { kind: 'link', to });
+  }
+
+  /**
+   * Gives a file a second name, as `link` does. The two names are one file, which stays while one of
+   * them does. A second name for a link is one for the file that it leads to, as on macOS.
+   */
+  hardLink(existing: string, path: string): void {
+    const { entry } = this.tree.found(existing, 'link');
+    if (entry.kind === 'folder') {
+      throw refused('EPERM', 'link', existing);
+    }
+    const at = this.tree.real(path, 'link', false);
+    if (this.tree.get(at) !== undefined) {
+      throw refused('EEXIST', 'link', path);
+    }
+    this.tree.mayChange(at, 'link', path);
+    this.tree.set(at, entry);
+    this.tree.change(entry);
   }
 
   /** Sets the mode of what is at a path, through any link, as `chmod` does. */

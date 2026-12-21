@@ -138,18 +138,6 @@ export class MemoryDisk {
     this.disk.mkdir(path);
   }
 
-  /** A second name for a file, as `link` makes one. The two names hold the same bytes. */
-  private link(existing: string, made: string): void {
-    const bytes = this.disk.bytes(existing);
-    if (this.taken(made)) {
-      throw refused('EEXIST', 'link', made);
-    }
-    if (!this.disk.has(dirname(made))) {
-      throw refused('ENOENT', 'link', made);
-    }
-    this.disk.write(made, bytes);
-  }
-
   /** A new folder named `prefix` and a count, as `mkdtemp` makes. */
   private mkdtemp(prefix: string): string {
     this.temps += 1;
@@ -242,7 +230,7 @@ export class MemoryDisk {
   private promised(real: Promises): Record<string, Call> {
     return {
       ...this.disk.calls,
-      link: async (existing: string, made: string) => this.link(existing, made),
+      link: async (existing: string, made: string) => this.disk.hardLink(existing, made),
       mkdtemp: async (prefix: string) => this.mkdtemp(prefix),
       open: async (path: string, flags?: string, mode?: number) => this.open(path, flags, mode),
       cp: async (from: string, to: string, options?: CopyOptions) =>
