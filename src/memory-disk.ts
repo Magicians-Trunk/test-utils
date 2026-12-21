@@ -319,7 +319,7 @@ export class MemoryDisk {
         this.writeFileSync(at, held, options),
       openSync: (path: string, flags?: OpenFlags, mode?: number) =>
         this.openSync(path, flags, mode),
-      fsyncSync: () => {},
+      fsyncSync: (descriptor: number) => this.disk.syncCalls.fsyncSync(descriptor),
       closeSync: (descriptor: number) => {
         this.disk.syncCalls.closeSync(descriptor);
         this.descriptors.delete(descriptor);

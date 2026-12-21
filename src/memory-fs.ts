@@ -48,6 +48,15 @@ export class MemoryFs {
     return entry.bytes;
   }
 
+  /** The file that a descriptor holds open. A closed one is refused. */
+  private openFile(descriptor: number, syscall: string): OpenFile {
+    const file = this.descriptors.get(descriptor);
+    if (file === undefined) {
+      throw refused('EBADF', syscall, String(descriptor));
+    }
+    return file;
+  }
+
   /** Makes one folder in a folder that is there, as `mkdir` without `recursive` does. */
   private makeFolder(path: string): undefined {
     const at = this.tree.real(path, 'mkdir');
@@ -216,8 +225,8 @@ export class MemoryFs {
           position?: number | null,
         ) => file.read(buffer, offset, length, position),
         /** Done at once, as each write is. */
-        sync: async () => {},
-        /** Closes the file, which then refuses each read and write. */
+        sync: async () => file.sync(),
+        /** Closes the file, which then refuses each read, write and sync. */
         close: async () => file.close(),
       };
     },
@@ -247,17 +256,15 @@ export class MemoryFs {
       return this.lastDescriptor;
     },
     /** As `writeFileSync` on a file descriptor: writes where the last write ended. */
-    writeFileSync: (descriptor: number, held: Uint8Array | string) => {
-      const file = this.descriptors.get(descriptor);
-      if (file === undefined) {
-        throw refused('EBADF', 'write', String(descriptor));
-      }
-      file.write(held);
-    },
+    writeFileSync: (descriptor: number, held: Uint8Array | string) =>
+      this.openFile(descriptor, 'write').write(held),
     /** As `fsyncSync`: done at once, as each write is. */
-    fsyncSync: () => {},
+    fsyncSync: (descriptor: number) => this.openFile(descriptor, 'fsync').sync(),
     /** As `closeSync`: closes a file descriptor. */
-    closeSync: (descriptor: number) => void this.descriptors.delete(descriptor),
+    closeSync: (descriptor: number) => {
+      this.openFile(descriptor, 'close').close();
+      this.descriptors.delete(descriptor);
+    },
     /** As `renameSync`: moves what is at `from` to `to`. */
     renameSync: (from: string, to: string) => this.move(from, to),
     /** As `copyFileSync`: copies a file, and with `COPYFILE_EXCL` refuses one there already. */

@@ -256,9 +256,13 @@ describe('MemoryDisk', () => {
     expect(sync.readFileSync(at('f'), 'utf8')).toBe('onetwo!');
     const descriptor = sync.openSync(at('f'), 'a');
     sync.closeSync(descriptor);
-    expect(() => sync.writeFileSync(descriptor, 'x')).toThrow(
-      expect.objectContaining({ code: 'EBADF' }),
-    );
+    for (const call of [
+      () => sync.writeFileSync(descriptor, 'x'),
+      () => sync.fsyncSync(descriptor),
+      () => sync.closeSync(descriptor),
+    ]) {
+      expect(call).toThrow(expect.objectContaining({ code: 'EBADF' }));
+    }
   });
 
   it('makes, reads and removes a link by the sync calls, and looks at one that is not there', () => {

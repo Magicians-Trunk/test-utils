@@ -208,4 +208,17 @@ describe('memoryFs, by the flags of an open file', () => {
     await disk.calls.writeFile('/f', 'three', { flag: null });
     expect(disk.text('/f')).toBe('three');
   });
+
+  it('refuses to sync a closed file, and to close a descriptor twice', async () => {
+    const disk = memoryFs();
+    const file = await disk.calls.open('/f', 'w');
+    await file.close();
+    await file.close();
+    expect(await codeOf(file.sync())).toBe('EBADF');
+    const descriptor = disk.syncCalls.openSync('/f', 'w');
+    disk.syncCalls.closeSync(descriptor);
+    for (const call of [disk.syncCalls.fsyncSync, disk.syncCalls.closeSync]) {
+      expect(() => call(descriptor)).toThrow(expect.objectContaining({ code: 'EBADF' }));
+    }
+  });
 });

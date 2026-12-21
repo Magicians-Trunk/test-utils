@@ -317,7 +317,7 @@ describe('memoryFs, as an app reads and saves', () => {
     const { syncCalls } = disk;
     const descriptor = syncCalls.openSync(`${root}/a.tmp`, 'w');
     syncCalls.writeFileSync(descriptor, '{}');
-    syncCalls.fsyncSync();
+    syncCalls.fsyncSync(descriptor);
     syncCalls.closeSync(descriptor);
     syncCalls.renameSync(`${root}/a.tmp`, `${root}/a.json`);
     const pieces: string[] = [];

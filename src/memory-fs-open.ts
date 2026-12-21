@@ -134,7 +134,14 @@ export class OpenFile {
     return { bytesRead: piece.length };
   }
 
-  /** Closes the file, which then refuses each read and write. */
+  /** Done at once, as each write is. */
+  sync(): void {
+    if (this.closed) {
+      throw refused('EBADF', 'fsync', this.path);
+    }
+  }
+
+  /** Closes the file, which then refuses each read, write and sync. */
   close(): void {
     this.closed = true;
   }
