@@ -43,6 +43,7 @@ peerDependencyRules:
   allowedVersions:
     vitest: '*'
 minimumReleaseAgeExclude:
+  - '@magicians/*'
   - '@iconify-json/lucide@1.2.139'
   - '@modelcontextprotocol/client@2.3.0'
   - '@modelcontextprotocol/core@2.3.0'
