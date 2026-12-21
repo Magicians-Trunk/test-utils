@@ -15,8 +15,8 @@ export class EntryTree {
   private readonly entries = new Map<string, Entry>();
   private readonly inFolder = new Map<string, Set<string>>();
   private lastInode = 0n;
-  /** The clock's millisecond at the last change, and how many changes came before it in that one. */
-  private lastChange = { ms: 0, before: 0 };
+  /** The clock's millisecond at the last change, and the time that the change got, in nanoseconds. */
+  private lastChange = { ms: 0, ns: 0n };
   /** Whether names that differ only in case are apart. A Mac's disk usually keeps them together. */
   keepsCase = true;
 
@@ -42,14 +42,16 @@ export class EntryTree {
   }
 
   /**
-   * The time of a change now, in nanoseconds. Each change in one millisecond of the clock comes a
-   * microsecond after the last, so two changes have two times, as on a disk.
+   * The time of a change now, in nanoseconds. It is at least a microsecond after the last one, so
+   * two changes have two times, as on a disk. When the clock is set back, the time follows it.
    */
   private changeTime(): bigint {
     const ms = Date.now();
-    const before = ms === this.lastChange.ms ? this.lastChange.before + 1 : 0;
-    this.lastChange = { ms, before };
-    return BigInt(ms) * NS_IN_MS + BigInt(before) * NS_IN_US;
+    const now = BigInt(ms) * NS_IN_MS;
+    const next = this.lastChange.ns + NS_IN_US;
+    const ns = ms < this.lastChange.ms || now > next ? now : next;
+    this.lastChange = { ms, ns };
+    return ns;
   }
 
   /** Changes an entry in place, so an open file on it sees the change. */

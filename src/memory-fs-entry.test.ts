@@ -83,4 +83,30 @@ describe('stat of memoryFs', () => {
     const stats = disk.stats('/');
     expect([stats.ctimeMs, stats.ctime.getTime()]).toEqual([ROUNDS_DOWN, ROUNDS_DOWN]);
   });
+
+  it('gives each change a later time, however many come in one millisecond', () => {
+    const disk = memoryFs();
+    disk.write('/f', '');
+    const changedNs = () => {
+      disk.chmod('/f', 0o600);
+      return BigInt(disk.stats('/f', { bigint: true }).ctimeNs);
+    };
+    let last = changedNs();
+    let later = 0;
+    for (let change = 0; change < 2500; change += 1) {
+      const next = changedNs();
+      later += next > last ? 1 : 0;
+      last = next;
+    }
+    expect(later).toBe(2500);
+    vi.setSystemTime(MADE.getTime() + 1);
+    expect(changedNs()).toBeGreaterThan(last);
+  });
+
+  it('follows a clock that is set back', () => {
+    const disk = changedDisk();
+    vi.setSystemTime(MADE);
+    disk.chmod('/f', 0o644);
+    expect(disk.stats('/f').ctimeMs).toBe(MADE.getTime());
+  });
 });
