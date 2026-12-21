@@ -144,4 +144,20 @@ describe('memoryFs, by the flags of an open file', () => {
     await disk.calls.appendFile('/log', 'one', { mode: 0o600 });
     expect(disk.stats('/log').mode).toBe(0o100600);
   });
+
+  it.each([[], [undefined], [null], [-1]])(
+    'reads on from the last read with the position %s',
+    async (...position) => {
+      const disk = memoryFs();
+      disk.write('/f', 'abcde');
+      const file = await disk.calls.open('/f');
+      const buffer = new Uint8Array(2);
+      const pieces: string[] = [];
+      for (let read = 0; read < 4; read += 1) {
+        const { bytesRead } = await file.read(buffer, 0, 2, ...position);
+        pieces.push(new TextDecoder().decode(buffer.subarray(0, bytesRead)));
+      }
+      expect(pieces).toEqual(['ab', 'cd', 'e', '']);
+    },
+  );
 });

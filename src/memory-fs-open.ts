@@ -82,19 +82,20 @@ export class OpenFile {
 
   /**
    * Reads at most `length` bytes into `buffer` at `offset`, and says how many: none at the end. It
-   * reads from `position`, or with `null` from where the last read or write ended.
+   * reads from `position`. With none, `null` or -1, it reads from where the last read or write ended.
    */
-  read(buffer: Uint8Array, offset: number, length: number, position: number | null) {
+  read(buffer: Uint8Array, offset: number, length: number, position?: number | null) {
     if (this.closed || !this.way.reads) {
       throw refused('EBADF', 'read', this.path);
     }
     if (this.entry.kind !== 'file') {
       throw refused('EISDIR', 'read', this.path);
     }
-    const start = position ?? this.position;
+    const moves = position === undefined || position === null || position === -1;
+    const start = moves ? this.position : position;
     const piece = this.entry.bytes.subarray(start, start + length);
     buffer.set(piece, offset);
-    if (position === null) {
+    if (moves) {
       this.position += piece.length;
     }
     return { bytesRead: piece.length };

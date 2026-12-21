@@ -208,9 +208,13 @@ export class MemoryFs {
       return {
         /** Writes where the last write ended, or at the end with the flag `a`. */
         writeFile: async (held: Uint8Array | string) => file.write(held),
-        /** Reads into `buffer` from `position`, and says how many bytes it read: none at the end. */
-        read: async (buffer: Uint8Array, offset: number, length: number, position: number | null) =>
-          file.read(buffer, offset, length, position),
+        /** Reads into `buffer` from `position`, or on from the last read, and says how many bytes it read: none at the end. */
+        read: async (
+          buffer: Uint8Array,
+          offset: number,
+          length: number,
+          position?: number | null,
+        ) => file.read(buffer, offset, length, position),
         /** Done at once, as each write is. */
         sync: async () => {},
         /** Closes the file, which then refuses each read and write. */
