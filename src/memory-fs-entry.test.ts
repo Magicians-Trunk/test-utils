@@ -87,20 +87,20 @@ describe('stat of memoryFs', () => {
   it('gives each change a later time, however many come in one millisecond', () => {
     const disk = memoryFs();
     disk.write('/f', '');
-    const changedNs = () => {
+    const changedMs = () => {
       disk.chmod('/f', 0o600);
-      return BigInt(disk.stats('/f', { bigint: true }).ctimeNs);
+      return Number(disk.stats('/f').ctimeMs);
     };
-    let last = changedNs();
+    let last = changedMs();
     let later = 0;
     for (let change = 0; change < 2500; change += 1) {
-      const next = changedNs();
+      const next = changedMs();
       later += next > last ? 1 : 0;
       last = next;
     }
     expect(later).toBe(2500);
     vi.setSystemTime(MADE.getTime() + 1);
-    expect(changedNs()).toBeGreaterThan(last);
+    expect(changedMs()).toBeGreaterThan(last);
   });
 
   it('follows a clock that is set back', () => {
