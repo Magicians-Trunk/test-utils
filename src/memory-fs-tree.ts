@@ -4,15 +4,19 @@
  * leads.
  */
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { LINK_LIMIT, MADE_MODE, MAY, refused, statsOf } from './memory-fs-entry.ts';
+import { LINK_LIMIT, MADE_MODE, MAY, NS_IN_MS, refused, statsOf } from './memory-fs-entry.ts';
 import type { Entry, Held, Listed, ReaddirOptions } from './memory-fs-entry.ts';
+
+/** The nanoseconds in a microsecond. */
+const NS_IN_US = 1000n;
 
 /** The entries by path, with the names in each folder kept apart, so a listing reads only its own. */
 export class EntryTree {
   private readonly entries = new Map<string, Entry>();
   private readonly inFolder = new Map<string, Set<string>>();
-  /** The count of changes, which gives each new entry its inode too. */
-  private count = 0n;
+  private lastInode = 0n;
+  /** The clock's millisecond at the last change, and how many changes came before it in that one. */
+  private lastChange = { ms: 0, before: 0 };
   /** Whether names that differ only in case are apart. A Mac's disk usually keeps them together. */
   keepsCase = true;
 
@@ -23,24 +27,34 @@ export class EntryTree {
 
   /** Puts a new entry that holds `held` at a path, with a new inode and `mode`, written now. */
   make(at: string, held: Held, mode: number = MADE_MODE[held.kind]): Entry {
-    this.count += 1n;
+    this.lastInode += 1n;
     const now = Date.now();
     const entry = {
       ...held,
       mode,
-      ino: this.count,
+      ino: this.lastInode,
       bornMs: now,
       writtenMs: now,
-      changed: this.count,
+      changedNs: this.changeTime(),
     };
     this.set(at, entry);
     return entry;
   }
 
+  /**
+   * The time of a change now, in nanoseconds. Each change in one millisecond of the clock comes a
+   * microsecond after the last, so two changes have two times, as on a disk.
+   */
+  private changeTime(): bigint {
+    const ms = Date.now();
+    const before = ms === this.lastChange.ms ? this.lastChange.before + 1 : 0;
+    this.lastChange = { ms, before };
+    return BigInt(ms) * NS_IN_MS + BigInt(before) * NS_IN_US;
+  }
+
   /** Changes an entry in place, so an open file on it sees the change. */
   change(entry: Entry, to: { bytes?: Uint8Array; mode?: number; writtenMs?: number } = {}): void {
-    this.count += 1n;
-    Object.assign(entry, to, { changed: this.count });
+    Object.assign(entry, to, { changedNs: this.changeTime() });
   }
 
   /**

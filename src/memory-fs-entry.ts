@@ -35,14 +35,14 @@ export type Held =
 
 /**
  * What sits at a path: what it holds, its mode, its inode, when it was made and last written, and
- * the count of its last change, which stands in for the time of the change.
+ * when it last changed, in nanoseconds.
  */
 export type Entry = Held & {
   mode: number;
   ino: bigint;
   bornMs: number;
   writtenMs: number;
-  changed: bigint;
+  changedNs: bigint;
 };
 
 /** What `stat` and `lstat` take: whether the numbers come as bigints. */
@@ -80,45 +80,67 @@ export function readAs(bytes: Uint8Array, options?: ReadOptions) {
   return encoding ? Buffer.from(bytes).toString(encoding) : Buffer.from(bytes);
 }
 
-const NS_IN_MS = 1_000_000n;
+/** The nanoseconds in a millisecond. */
+export const NS_IN_MS = 1_000_000n;
 
-/** What `lstat` and `stat` give: the kind of entry, its mode, size, inode and times. */
+/** How many bytes an entry holds: for a link, those of where it leads. */
+function sizeOf(entry: Entry): number {
+  if (entry.kind === 'folder') {
+    return 0;
+  }
+  return entry.kind === 'file' ? entry.bytes.byteLength : Buffer.byteLength(entry.to);
+}
+
+/**
+ * What `lstat` and `stat` give: the kind of entry, its mode, size, inode and times. A read moves no
+ * time, so `atime` is when the entry was last written.
+ */
 export function statsOf(entry: Entry, options: StatOptions = {}) {
-  const kinds = {
+  const changedMs = Number(entry.changedNs) / Number(NS_IN_MS);
+  const common = {
     /** Whether it is a file. */
     isFile: () => entry.kind === 'file',
     /** Whether it is a folder. */
     isDirectory: () => entry.kind === 'folder',
     /** Whether it is a link. */
     isSymbolicLink: () => entry.kind === 'link',
+    atime: new Date(entry.writtenMs),
+    mtime: new Date(entry.writtenMs),
+    ctime: new Date(changedMs),
+    birthtime: new Date(entry.bornMs),
   };
   const mode = KIND_BITS[entry.kind] | entry.mode;
-  const size =
-    entry.kind === 'file' ? entry.bytes.byteLength : entry.kind === 'link' ? entry.to.length : 0;
+  const size = sizeOf(entry);
   if (options.bigint !== true) {
     return {
-      ...kinds,
+      ...common,
       mode,
       size,
       ino: Number(entry.ino),
       dev: 1,
       uid: 0,
       gid: 0,
+      atimeMs: entry.writtenMs,
       mtimeMs: entry.writtenMs,
-      ctimeMs: Number(entry.changed),
+      ctimeMs: changedMs,
       birthtimeMs: entry.bornMs,
     };
   }
+  const writtenMs = BigInt(entry.writtenMs);
+  const bornMs = BigInt(entry.bornMs);
   return {
-    ...kinds,
+    ...common,
     mode: BigInt(mode),
     size: BigInt(size),
     ino: entry.ino,
-    mtimeMs: BigInt(entry.writtenMs),
-    mtimeNs: BigInt(entry.writtenMs) * NS_IN_MS,
-    ctimeMs: entry.changed,
-    ctimeNs: entry.changed * NS_IN_MS,
-    birthtimeMs: BigInt(entry.bornMs),
+    atimeMs: writtenMs,
+    atimeNs: writtenMs * NS_IN_MS,
+    mtimeMs: writtenMs,
+    mtimeNs: writtenMs * NS_IN_MS,
+    ctimeMs: entry.changedNs / NS_IN_MS,
+    ctimeNs: entry.changedNs,
+    birthtimeMs: bornMs,
+    birthtimeNs: bornMs * NS_IN_MS,
   };
 }
 
