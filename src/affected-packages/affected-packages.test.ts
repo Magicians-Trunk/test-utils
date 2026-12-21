@@ -103,6 +103,12 @@ describe('affected-packages', () => {
     expect(out).toBe('none\n');
   });
 
+  it('takes a pattern with spaces around it', async () => {
+    vi.mocked(git.changedFiles).mockReturnValue(['README.md', 'packages/notes/SKILL.md']);
+    await run('--base', 'origin/main', '--ignore', ' *.md , !SKILL.md ');
+    expect(out).toBe('--filter ...{./packages/notes} --filter !{.}\n');
+  });
+
   it('prints the selection as JSON, with nothing on stderr', async () => {
     vi.mocked(git.changedFiles).mockReturnValue(['@example/config/index.ts']);
     expect(await run('--base', 'origin/main', '--json')).toBe(EXIT.done);

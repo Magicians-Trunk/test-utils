@@ -113,6 +113,22 @@ describe('the ignored changes', () => {
     expect(affected(file).packages).toContain(folder);
   });
 
+  it.each([
+    [['docs/', '!docs/fixtures/'], 'none'],
+    [['docs/*', '!docs/fixtures/'], 'some'],
+  ])(
+    'take back a file in an ignored folder only by its contents (%j gives %s)',
+    (ignored, kind) => {
+      const change = {
+        ...AT_TOP,
+        files: ['docs/fixtures/a.md'],
+        folders: ['docs/fixtures'],
+        ignored,
+      };
+      expect(selectionOf(change).selection).toBe(kind);
+    },
+  );
+
   it('tell capital letters from small ones', () => {
     expect(affected('packages/notes/README.MD').packages).toEqual(['packages/notes']);
   });

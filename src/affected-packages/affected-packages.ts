@@ -86,7 +86,7 @@ const args = {
     type: 'string',
     valueHint: 'patterns',
     description:
-      'The changes that affect no package, as the patterns of a .gitignore file at the top of the git repository. Put a comma between two patterns. The last pattern that matches a file decides, and one that starts with ! takes the file back.',
+      'The changes that affect no package, as the patterns of a .gitignore file at the top of the git repository. Put a comma between two patterns. The last pattern that matches a file decides. One that starts with ! takes the file back, but not when a pattern ignores a folder that holds the file. To take back a part of a folder, ignore what is in the folder, such as docs/*,!docs/fixtures/.',
   },
   json: {
     type: 'boolean',
@@ -100,7 +100,7 @@ function printAffected({
 }: CommandContext<typeof args>): void {
   const selection = affected(
     { base, since },
-    ignore.split(','),
+    ignore.split(',').map((pattern) => pattern.trim()),
   );
   if (json) {
     printJson(selection);
