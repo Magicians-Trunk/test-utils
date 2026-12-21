@@ -1,8 +1,8 @@
 # @magicians/test-utils
-The shared test tooling of a workspace: the host guard, disks and git repositories in memory, and the CI filter that picks the packages a change affects. A test that uses it starts no process, reaches none of the host's trust, and waits on no real disk. Use it in the tests of a package that reads or writes files, runs host tools, or makes git repositories.
+The shared test tooling of a workspace: the host guard, disks and git repositories in memory, and a command that lists the packages a change affects. A test that uses it starts no process, reaches none of the host's trust, and waits on no real disk. Use it in the tests of a package that reads or writes files, runs host tools, or makes git repositories. Use the command in the CI of a pnpm workspace.
 
 ## Install @magicians/test-utils
-The package is not on npm. Install it from its public Git repository, [Magicians-Trunk/test-utils](https://github.com/Magicians-Trunk/test-utils). It is a dev dependency, since only tests use it:
+The package is not on npm. Install it from its public Git repository, [Magicians-Trunk/test-utils](https://github.com/Magicians-Trunk/test-utils). It is a dev dependency, since only tests and CI use it:
 ```
 pnpm add -D github:Magicians-Trunk/test-utils
 ```
@@ -15,10 +15,11 @@ This page uses these terms:
 * Guarded run - a process in which a call turned the host guard on. It stays on until the process ends.
 * Stand-in - the answer that a guarded run gives in place of a host tool. It answers `brew --version`, `winget --version`, a trust or removal of a certificate, and a folder kept out of Time Machine, and changes nothing. It refuses every other command that reaches the host's trust.
 * Disk in memory - a folder tree in memory, which a test puts in the place of `node:fs` and `node:fs/promises`. `memoryNodeFs` of [`@magicians/filesystem`](https://github.com/Magicians-Trunk/filesystem) holds it, and answers as node does.
-* Docs project - the folder of the Scrivener project that holds a repository's docs.
+* Change - the files that differ between two commits of a git repository.
+* Dependent - a package of the workspace that depends on a different one, directly or through others.
 
 ## What it holds
-Each part is an export of the package. The [reference](https://magicianstrunk.org/test-utils/reference/api) gives each export, from its TSDoc.
+Each part but the command `affected-packages` is an export of the package. The [reference](https://magicianstrunk.org/test-utils/reference/api) gives each export, from its TSDoc.
 
 * [`@magicians/test-utils/host-guard`](https://magicianstrunk.org/test-utils/reference/api/host-guard) - [`guardHost`](https://magicianstrunk.org/test-utils/reference/api/host-guard/functions/guardHost), which turns the host guard on for a test file and takes a function that hears each action left alone.
 * [`@magicians/test-utils/memory-fs`](https://magicianstrunk.org/test-utils/reference/api/memory-fs) - [`memoryFs`](https://magicianstrunk.org/test-utils/reference/api/memory-fs/functions/memoryFs), a disk in memory with only its top folder. Its [`calls`](https://magicianstrunk.org/test-utils/reference/api/memory-fs/classes/MemoryFs#calls) stand in for `node:fs/promises`, and its [`syncCalls`](https://magicianstrunk.org/test-utils/reference/api/memory-fs/classes/MemoryFs#synccalls) for `node:fs`. Its helpers make and check a test's files, such as a new folder or the text of a file. [`refused`](https://magicianstrunk.org/test-utils/reference/api/memory-fs/functions/refused) makes the error of a call that a test makes fail.
@@ -28,12 +29,7 @@ Each part is an export of the package. The [reference](https://magicianstrunk.or
 * [`@magicians/test-utils/host-disk`](https://magicianstrunk.org/test-utils/reference/api/host-disk) - [the disk in memory of a test file](https://magicianstrunk.org/test-utils/reference/api/host-disk/variables/memory), a `MemoryDisk` under the folder `/memory-disk`.
 * [`@magicians/test-utils/disk-repos`](https://magicianstrunk.org/test-utils/reference/api/disk-repos) - [`initRepo`](https://magicianstrunk.org/test-utils/reference/api/disk-repos/functions/initRepo), [`stage`](https://magicianstrunk.org/test-utils/reference/api/disk-repos/functions/stage) and [`commitFiles`](https://magicianstrunk.org/test-utils/reference/api/disk-repos/functions/commitFiles), which make git repositories with isomorphic-git on the disk that `node:fs/promises` is. A test file that puts a disk in memory in its place has them in memory.
 
-The CI filter is a script, `src/ci-affected-main.ts`, and no export. CI runs it with the docs project as its one argument. It prints `full`, `docs`, or one `vp run` filter for each changed package and its dependents. A change to only Markdown or the docs project selects no package. A file in no package selects every package.
-CI runs two more scripts of the package, each with no export. `src/ci-tested-main.ts` prints `true` when a passed CI run tested the tree of the pushed commit, and `false` when not. `src/ci-test-steps-main.ts` fails when CI's Test steps miss a tested package, or run out of dependency order.
-The package's live check, `live/slop-idioms.live.ts`, runs the slop check with the repository's `.aislop/config.yml` on samples that break the TypeScript idioms. It shows that the config turns on each aislop rule that holds one. To run it, run this command from the repository's root:
-```
-vp run live:check --project test-utils
-```
+The command [`affected-packages`](#select-the-packages-that-a-change-affects) lists the packages that a change affects.
 
 ## Guard a test
 Turn the host guard on at the top of a test file, before the code under test runs a host tool:
@@ -61,6 +57,34 @@ it('writes the notes', async () => {
 });
 ```
 The command `vp test notes.test.ts` runs the test. Each test file has a disk of its own, and `memory.folder()` gives each test a new folder on it.
+
+## Select the packages that a change affects
+The command `affected-packages` runs in any pnpm workspace that is in a git repository. It prints the arguments that select the changed packages and their dependents, for `pnpm` or `vp run`. So the CI of the workspace can check only what a change affects:
+
+1. In CI, get the whole history of the repository, such as with `fetch-depth: 0` in `actions/checkout`. The command reads the change from it.
+2. Run the command in the workspace, with the start of the change.
+3. Give what it prints to `pnpm` or `vp run`, unless it prints `none`.
+
+This script, for `sh` or `bash`, runs the tests that a pull request into `main` affects:
+```
+selection=$(pnpm exec affected-packages --base origin/main --ignore '*.md')
+if [ "$selection" != none ]; then
+  pnpm $selection run test
+fi
+```
+The start of the change is one of two options:
+
+* `--base` - a branch or a commit that the change left. The command reads what the current branch changes since then. Use it for a pull request.
+* `--since` - the last commit before the change. The command reads all changes after it. Use it for a push. When the clone does not have the commit, or the commit is only zeros, the command selects every package.
+
+The command prints one of three answers on stdout, and the reason on stderr:
+
+* `-r` - every package. A changed file that is in no package, such as the lockfile, can affect each one.
+* `--filter` arguments - the changed packages and their dependents. They leave out the top folder of the workspace.
+* `none` - no package, since `--ignore` matches each changed file.
+
+`--ignore` takes the patterns of a `.gitignore` file at the top of the git repository, with a comma between two patterns. A pattern that starts with `!` takes a file back. For example, `'*.md,!**/fixtures/**'` ignores Markdown, but not in a folder of test fixtures. With no `--ignore`, the command ignores no file.
+With `--json`, the command prints the selection, its reason, the folders of the changed packages, and the arguments as JSON. For each option and exit code, run `pnpm exec affected-packages --help`.
 
 ## Develop @magicians/test-utils
 Run each check in the package folder. To lint the code, run this command:
