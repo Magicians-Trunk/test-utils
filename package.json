@@ -1,0 +1,104 @@
+{
+  "name": "@magicians/test-utils",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Magicians-Trunk/test-utils.git"
+  },
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.13.1",
+  "type": "module",
+  "description": "Shared test tooling: the host guard, disks and git repositories in memory, and the CI filter that picks the packages a change affects.",
+  "exports": {
+    "./disk-repos": {
+      "types": "./dist/disk-repos.d.ts",
+      "default": "./dist/disk-repos.js"
+    },
+    "./host-disk": {
+      "types": "./dist/host-disk.d.ts",
+      "default": "./dist/host-disk.js"
+    },
+    "./host-guard": {
+      "types": "./dist/host-guard.d.ts",
+      "default": "./dist/host-guard.js"
+    },
+    "./memory-disk": {
+      "types": "./dist/memory-disk.d.ts",
+      "default": "./dist/memory-disk.js"
+    },
+    "./memory-fs": {
+      "types": "./dist/memory-fs.d.ts",
+      "default": "./dist/memory-fs.js"
+    },
+    "./memory-repos": {
+      "types": "./dist/memory-repos.d.ts",
+      "default": "./dist/memory-repos.js"
+    },
+    "./test-disk": {
+      "types": "./dist/test-disk.d.ts",
+      "default": "./dist/test-disk.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "exports": {
+      "./disk-repos": {
+        "types": "./dist/disk-repos.d.ts",
+        "default": "./dist/disk-repos.js"
+      },
+      "./host-disk": {
+        "types": "./dist/host-disk.d.ts",
+        "default": "./dist/host-disk.js"
+      },
+      "./host-guard": {
+        "types": "./dist/host-guard.d.ts",
+        "default": "./dist/host-guard.js"
+      },
+      "./memory-disk": {
+        "types": "./dist/memory-disk.d.ts",
+        "default": "./dist/memory-disk.js"
+      },
+      "./memory-fs": {
+        "types": "./dist/memory-fs.d.ts",
+        "default": "./dist/memory-fs.js"
+      },
+      "./memory-repos": {
+        "types": "./dist/memory-repos.d.ts",
+        "default": "./dist/memory-repos.js"
+      },
+      "./test-disk": {
+        "types": "./dist/test-disk.d.ts",
+        "default": "./dist/test-disk.js"
+      }
+    }
+  },
+  "scripts": {
+    "docs:reference": "typedoc",
+    "format": "vp fmt",
+    "prepack": "vp run build",
+    "slop:check": "aislop ci",
+    "knip": "knip --tsConfig tsconfig.build.json"
+  },
+  "dependencies": {
+    "@magicians/command-line": "^0.1.0",
+    "citty": "^0.2.2",
+    "isomorphic-git": "^1.44.19",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@magicians/config": "0.1.0",
+    "@types/node": "24.19.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "aislop": "0.24.0",
+    "knip": "6.53.0",
+    "typedoc": "0.28.20",
+    "typedoc-plugin-markdown": "4.14.1",
+    "typescript": "6.0.3",
+    "vite-plus": "1.10.0",
+    "vitest": "5.1.2"
+  }
+}

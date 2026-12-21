@@ -1,0 +1,4 @@
+{
+  "extends": "@magicians/config/typescript/tsconfig.json",
+  "include": ["src", "live", "*.ts"]
+}

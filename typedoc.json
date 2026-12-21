@@ -1,0 +1,35 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "@magicians/test-utils reference",
+  "entryPoints": [
+    "src/host-guard.ts",
+    "src/memory-fs.ts",
+    "src/memory-disk.ts",
+    "src/memory-repos.ts",
+    "src/test-disk.ts",
+    "src/host-disk.ts",
+    "src/disk-repos.ts"
+  ],
+  "tsconfig": "tsconfig.build.json",
+  "plugin": ["typedoc-plugin-markdown"],
+  "out": "docs/reference/api",
+  "readme": "none",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "validation": { "notExported": true, "invalidLink": true, "notDocumented": true },
+  // Each kind but Property. The disks' calls and the helpers of memoryRepos keep their inferred
+  // types, which a test reads call by call, so TypeDoc lists each key of each as a property. Their
+  // TSDoc describes each as a whole.
+  "requiredToBeDocumented": [
+    "Enum",
+    "EnumMember",
+    "Variable",
+    "Function",
+    "Class",
+    "Interface",
+    "Method",
+    "Accessor",
+    "TypeAlias"
+  ],
+  "treatValidationWarningsAsErrors": true
+}
