@@ -130,6 +130,16 @@ describe('MemoryDisk', () => {
     await expect(disk.cp(at('project'), at('flat'))).rejects.toMatchObject({ code: 'EISDIR' });
   });
 
+  it('copies a link over a link, and refuses to copy one over a file', async () => {
+    await disk.symlink(at('new'), at('from'));
+    await disk.symlink(at('old'), at('to'));
+    await disk.cp(at('from'), at('to'));
+    expect(await disk.readlink(at('to'))).toBe(at('new'));
+    await disk.writeFile(at('f'), 'kept');
+    await expect(disk.cp(at('from'), at('f'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await disk.readFile(at('f'), 'utf8')).toBe('kept');
+  });
+
   it('reads a file whole as a Blob, and refuses at once what is not a readable file', async () => {
     await disk.writeFile(at('f'), 'the dump');
     expect(await (await sync.openAsBlob(at('f'))).text()).toBe('the dump');

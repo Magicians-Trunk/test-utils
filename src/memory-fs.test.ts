@@ -352,6 +352,23 @@ describe('memoryFs, as an app reads and saves', () => {
     expect(disk.text(`${root}/a`)).toBe('one');
   });
 
+  it('refuses to make a link where anything is, and changes nothing', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.write(`${root}/file`, 'one');
+    disk.link('gone', `${root}/dangling`);
+    disk.mkdir(`${root}/folder`);
+    for (const name of ['file', 'dangling', 'folder']) {
+      expect(await codeOf(disk.calls.symlink('b', `${root}/${name}`))).toBe('EEXIST');
+      expect(() => disk.syncCalls.symlinkSync('b', `${root}/${name}`)).toThrow(
+        expect.objectContaining({ code: 'EEXIST' }),
+      );
+    }
+    expect(disk.text(`${root}/file`)).toBe('one');
+    expect(await disk.calls.readlink(`${root}/dangling`)).toBe('gone');
+    expect(disk.names(`${root}/folder`)).toEqual([]);
+  });
+
   it('takes away a folder with all under it', () => {
     const disk = memoryFs();
     const root = disk.folder();

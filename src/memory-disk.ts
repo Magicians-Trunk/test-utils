@@ -222,7 +222,12 @@ export class MemoryDisk {
     const source = this.source(from, real);
     const stats = await source.lstat(from);
     if (stats.isSymbolicLink()) {
-      this.disk.link(await source.readlink(from), to);
+      const leads = await source.readlink(from);
+      // A copy of a link takes the place of a link, and of nothing else.
+      if (this.lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        this.disk.syncCalls.unlinkSync(to);
+      }
+      this.disk.link(leads, to);
       return;
     }
     if (!stats.isDirectory()) {

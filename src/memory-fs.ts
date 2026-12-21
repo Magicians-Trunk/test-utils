@@ -95,8 +95,8 @@ export class MemoryFs {
    * Puts an entry at a path whose folder is there, and says where it really went. A file over a
    * file is a write in place, which keeps its inode and its mode. A new entry takes `mode`.
    */
-  private put(path: string, held: Held, syscall: string, followLast = true, mode?: number): string {
-    const at = this.tree.real(path, syscall, followLast);
+  private put(path: string, held: Held, syscall: string, mode?: number): string {
+    const at = this.tree.real(path, syscall);
     const there = this.tree.get(at);
     if (there?.kind === 'folder') {
       throw refused('EISDIR', syscall, path);
@@ -272,7 +272,6 @@ export class MemoryFs {
         path,
         { kind: 'file', bytes: bytesOf(held) },
         'open',
-        true,
         options.mode === undefined ? undefined : options.mode & ~UMASK,
       ),
     /** As `appendFile`: adds to the end of a file, or makes it with what it holds. */
@@ -367,9 +366,14 @@ export class MemoryFs {
     this.put(path, { kind: 'file', bytes: bytesOf(text) }, 'open');
   }
 
-  /** Makes a link at a path, to where it leads. */
+  /** Makes a link at a path where nothing is, to where it leads. */
   link(to: string, path: string): void {
-    this.put(path, { kind: 'link', to }, 'symlink', false);
+    const at = this.tree.real(path, 'symlink', false);
+    if (this.tree.get(at) !== undefined) {
+      throw refused('EEXIST', 'symlink', path);
+    }
+    this.mayChange(at, 'symlink', path);
+    this.tree.set(at, this.made({ kind: 'link', to }));
   }
 
   /** Sets the mode of what is at a path, through any link, as `chmod` does. */
