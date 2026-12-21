@@ -1,4 +1,5 @@
 # Security
+
 Report a security problem privately. Never report it in an open issue or a pull request, since everyone can read those.
 
 ## Report a Security Problem

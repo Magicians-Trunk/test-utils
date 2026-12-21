@@ -1,13 +1,17 @@
 # @magicians/test-utils
+
 The shared test tooling of a workspace: the host guard, disks and git repositories in memory, and a command that lists the packages a change affects. A test that uses it starts no process, reaches none of the host's trust, and waits on no real disk. Use it in the tests of a package that reads or writes files, runs host tools, or makes git repositories. Use the command in the CI of a pnpm workspace.
 
 ## Install @magicians/test-utils
+
 Install the package from npm. It is a dev dependency, since only tests and CI use it:
+
 ```
 pnpm add -D @magicians/test-utils
 ```
 
 ## Concepts
+
 This page uses these terms:
 
 * Host guard - the switch that keeps a run away from the host's trust: its keychain, its trust store, the administrator, LaunchAgents, Homebrew, winget and Time Machine. `@magicians/command-line/host-guard` holds it, with its stand-ins, since code outside tests asks it too (see: @magicians/command-line, Guard the host).
@@ -18,6 +22,7 @@ This page uses these terms:
 * Dependent - a package of the workspace that depends on a different one, directly or through others.
 
 ## What it holds
+
 Each part but the command `affected-packages` is an export of the package. The [reference](https://magicianstrunk.org/test-utils/reference/api) gives each export, from its TSDoc.
 
 * [`@magicians/test-utils/host-guard`](https://magicianstrunk.org/test-utils/reference/api/host-guard) - [`guardHost`](https://magicianstrunk.org/test-utils/reference/api/host-guard/functions/guardHost), which turns the host guard on for a test file and takes a function that hears each action left alone.
@@ -31,16 +36,21 @@ Each part but the command `affected-packages` is an export of the package. The [
 The command [`affected-packages`](#select-the-packages-that-a-change-affects) lists the packages that a change affects.
 
 ## Guard a test
+
 Turn the host guard on at the top of a test file, before the code under test runs a host tool:
+
 ```
 import { guardHost } from '@magicians/test-utils/host-guard';
 
 guardHost(() => {});
 ```
+
 From there, a call that reaches the host's trust throws `HostRefused`, and the test fails where it would touch the host.
 
 ## Test on a disk in memory
+
 The file `notes.test.ts` puts the disk of a test file in the place of `node:fs/promises`, and checks a write:
+
 ```
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -55,9 +65,11 @@ it('writes the notes', async () => {
   expect(memory.text(join(folder, 'notes.txt'))).toBe('one');
 });
 ```
+
 The command `vp test notes.test.ts` runs the test. Each test file has a disk of its own, and `memory.folder()` gives each test a new folder on it.
 
 ## Select the packages that a change affects
+
 The command `affected-packages` runs in any pnpm workspace that is in a git repository. It prints the arguments that select the changed packages and their dependents, for `pnpm` or `vp run`. So the CI of the workspace can check only what a change affects:
 
 1. In CI, get the whole history of the repository, such as with `fetch-depth: 0` in `actions/checkout`. The command reads the change from it.
@@ -65,12 +77,14 @@ The command `affected-packages` runs in any pnpm workspace that is in a git repo
 3. Give what it prints to `pnpm` or `vp run`, unless it prints `none`.
 
 This script, for `sh` or `bash`, runs the tests that a pull request into `main` affects:
+
 ```
 selection=$(pnpm exec affected-packages --base origin/main --ignore '*.md') || exit
 if [ "$selection" != none ]; then
   pnpm $selection run test
 fi
 ```
+
 When the command fails, such as in a clone that does not have the whole history, `|| exit` stops the script with the command's exit code.
 
 The start of the change is one of two options:
@@ -85,35 +99,51 @@ The command prints one of three answers on stdout, and the reason on stderr:
 * `none` - no package, since `--ignore` matches each changed file.
 
 `--ignore` takes the patterns of a `.gitignore` file at the top of the git repository, with a comma between two patterns. The last pattern that matches a file decides, and a pattern that starts with `!` takes a file back. For example, `'*.md,!**/fixtures/**'` ignores Markdown, but not in a folder of test fixtures. A pattern can't take back a file when a different one ignores a folder that holds it, as in git. So `'docs/,!docs/fixtures/'` ignores all of `docs`. To take back a part of a folder, ignore what is in the folder: `'docs/*,!docs/fixtures/'`. With no `--ignore`, the command ignores no file.
+
 With `--json`, the command prints the selection, its reason, the folders of the changed packages from the top of the workspace, and the arguments as JSON. For each option and exit code, run `pnpm exec affected-packages --help`.
 
 ## Develop @magicians/test-utils
+
 Run each check in the package folder. To lint the code, run this command:
+
 ```
 vp run lint
 ```
+
 To check the types, run this command:
+
 ```
 vp run typecheck
 ```
+
 To run the tests, run this command. The tests need 100% coverage.
+
 ```
 vp run test
 ```
+
 To run the live checks, run this command. One runs `affected-packages` with the real git, in a temporary repository. The other runs the slop check with the repository's `.aislop/config.yml` on samples that break the TypeScript idioms. It shows that the config turns on each aislop rule that holds one. CI runs no live check.
+
 ```
 vp run live:check
 ```
+
 To build the package, run this command:
+
 ```
 vp run build
 ```
+
 The build writes the JavaScript and the types of each export into `dist`, which the npm package holds.
+
 To find unused files, exports and dependencies, run this command:
+
 ```
 vp run knip
 ```
+
 To make the reference in the package, run `vp run docs:reference`. It writes the reference from the TSDoc of each export into `docs/reference/api`.
 
 ## License
+
 Apache-2.0.

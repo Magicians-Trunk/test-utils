@@ -1,5 +1,7 @@
 # Developing in Private
+
 A project develops in private, in public, or in both. This practice is for the work in a private repository, which is open only to the project's own members. It covers the work of a primary: its integration branch, its CI runs, its checks and its landing. Work in a public repository follows Developing in Public.
+
 A primary is the agent that orchestrates one initiative. It starts a worker for each piece of work, and lands their pull requests (PRs).
 
 * The integration branch - the initiative has one integration branch, from main. Each worker opens a draft PR against it, never against main. The PR says "Refs #N" for its issue. The worker's branch takes the integration branch's changes by merge, never main's.
