@@ -220,6 +220,21 @@ describe('MemoryDisk', () => {
     expect(sync.readFileSync(at('f'), 'utf8')).toBe('whole');
   });
 
+  it('follows the flag of writeFileSync, and refuses a write to a closed descriptor', () => {
+    sync.writeFileSync(at('f'), 'one', { flag: 'wx' });
+    expect(() => sync.writeFileSync(at('f'), 'two', { flag: 'wx' })).toThrow(
+      expect.objectContaining({ code: 'EEXIST' }),
+    );
+    sync.writeFileSync(at('f'), 'two', { flag: 'a' });
+    sync.writeFileSync(at('f'), '!', { encoding: 'utf8', flag: 'a' });
+    expect(sync.readFileSync(at('f'), 'utf8')).toBe('onetwo!');
+    const descriptor = sync.openSync(at('f'), 'a');
+    sync.closeSync(descriptor);
+    expect(() => sync.writeFileSync(descriptor, 'x')).toThrow(
+      expect.objectContaining({ code: 'EBADF' }),
+    );
+  });
+
   it('makes, reads and removes a link by the sync calls, and looks at one that is not there', () => {
     sync.writeFileSync(at('real.txt'), 'one');
     sync.symlinkSync('real.txt', at('near'));

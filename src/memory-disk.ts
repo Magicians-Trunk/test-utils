@@ -11,15 +11,21 @@
  *
  * It answers what `MemoryFs` answers, and the calls of a tool that installs files on top:
  * an append, a hard link, a temporary folder, a copy and a file's copy (from the real disk too), a
- * new file written through a handle as a stream, and a file read whole as a Blob. It also answers a
+ * file written through a handle as a stream, and a file read whole as a Blob. It also answers a
  * look at a folder or a path at once, `readdirSync`, `statSync` and `realpathSync`, and a file read
  * through a callback, for a tool that finds its config by walking up the folders, or reads through
  * graceful-fs. A call it does not answer fails.
  */
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { Writable } from 'node:stream';
-import { bytesOf, COPYFILE_EXCL, readAs, refused, UMASK } from './memory-fs-entry.ts';
-import type { ReaddirOptions, ReadOptions, RmOptions, StatOptions } from './memory-fs-entry.ts';
+import { COPYFILE_EXCL, readAs, refused } from './memory-fs-entry.ts';
+import type {
+  ReaddirOptions,
+  ReadOptions,
+  RmOptions,
+  StatOptions,
+  WriteOptions,
+} from './memory-fs-entry.ts';
 import { MemoryFs } from './memory-fs.ts';
 
 type Call = (...args: never[]) => unknown;
@@ -47,9 +53,6 @@ export interface SyncReader {
 interface CopyOptions {
   recursive?: boolean;
 }
-
-/** The flags of `open` that make a new file to write, which must not be there yet. */
-const NEW_FILE = 'wx';
 
 /** The digits of the count in the name of each temporary folder. */
 const TEMP_DIGITS = 6;
@@ -120,25 +123,6 @@ export class MemoryDisk {
     );
   }
 
-  /** Adds to the end of a file, which it makes when it is not there. */
-  private append(path: string, held: Uint8Array | string, mode?: number): void {
-    const old = this.disk.has(path) ? this.disk.bytes(path) : new Uint8Array();
-    const added = bytesOf(held);
-    const bytes = new Uint8Array(old.length + added.length);
-    bytes.set(old);
-    bytes.set(added, old.length);
-    this.write(path, bytes, mode);
-  }
-
-  /** Writes a file, which a new one makes with `mode` less the system's mask, as `writeFile` does. */
-  private write(path: string, held: Uint8Array | string, mode?: number): void {
-    const made = !this.taken(path);
-    this.disk.write(path, bytesOf(held));
-    if (made && mode !== undefined) {
-      this.disk.chmod(path, mode & ~UMASK);
-    }
-  }
-
   /** Makes a folder, and with `recursive` those on the way, as `mkdir` does. */
   private mkdir(path: string, recursive: boolean): void {
     if (recursive) {
@@ -175,30 +159,17 @@ export class MemoryDisk {
   }
 
   /**
-   * Opens a new file at `path` to write, with `mode`, as `open(path, 'wx', mode)` does: anything at
-   * `path`, a link too, is there already. Its handle's write stream adds each chunk to the file as
-   * it comes. A chunk for a file that went meanwhile goes nowhere, as a write to a removed file
-   * does. Any other flags open as `MemoryFs` opens.
+   * Opens the file at `path`, as `open` does. The write stream of its handle writes each chunk as it
+   * comes. A chunk for a file that went meanwhile goes nowhere, as a write to a removed file does.
    */
-  private async open(path: string, flags: string, mode?: number) {
-    if (flags !== NEW_FILE) {
-      return this.disk.calls.open(path, flags);
-    }
-    if (this.taken(path)) {
-      throw refused('EEXIST', 'open', path);
-    }
-    await this.disk.calls.writeFile(path, '', { mode });
-    const append = (chunk: Uint8Array) => {
-      if (this.disk.has(path)) {
-        this.append(path, chunk);
-      }
-    };
+  private async open(path: string, flags?: string, mode?: number) {
+    const file = await this.disk.calls.open(path, flags, mode);
     return {
+      ...file,
       createWriteStream: () =>
         new Writable({
           write(chunk: Uint8Array, _encoding, written) {
-            append(chunk);
-            written();
+            file.writeFile(chunk).then(() => written(), written);
           },
         }),
     };
@@ -231,7 +202,7 @@ export class MemoryDisk {
       return;
     }
     if (!stats.isDirectory()) {
-      this.write(to, await source.readFile(from));
+      this.disk.write(to, await source.readFile(from));
       return;
     }
     if (options.recursive !== true) {
@@ -252,7 +223,7 @@ export class MemoryDisk {
     if ((flags & COPYFILE_EXCL) !== 0 && this.taken(to)) {
       throw refused('EEXIST', 'copyfile', to);
     }
-    this.write(to, await real.readFile(from));
+    this.disk.write(to, await real.readFile(from));
   }
 
   /** Copies the file `from`, on either disk, to `to` on this one, as `copyFileSync` does. */
@@ -264,18 +235,16 @@ export class MemoryDisk {
     if ((flags & COPYFILE_EXCL) !== 0 && this.taken(to)) {
       throw refused('EEXIST', 'copyfile', to);
     }
-    this.write(to, real.readFileSync(from));
+    this.disk.write(to, real.readFileSync(from));
   }
 
   /** The calls of `node:fs/promises` that the disk answers. */
   private promised(real: Promises): Record<string, Call> {
     return {
       ...this.disk.calls,
-      appendFile: async (path: string, held: Uint8Array | string, options?: { mode?: number }) =>
-        this.append(path, held, options?.mode),
       link: async (existing: string, made: string) => this.link(existing, made),
       mkdtemp: async (prefix: string) => this.mkdtemp(prefix),
-      open: async (path: string, flags: string, mode?: number) => this.open(path, flags, mode),
+      open: async (path: string, flags?: string, mode?: number) => this.open(path, flags, mode),
       cp: async (from: string, to: string, options?: CopyOptions) =>
         this.cp(real, from, to, options),
       copyFile: async (from: string | URL, to: string, flags?: number) =>
@@ -320,20 +289,19 @@ export class MemoryDisk {
   }
 
   /** Opens a file, and keeps its descriptor so that a call on it reaches the disk. */
-  private openSync(path: string, flags: string): number {
-    const descriptor = this.disk.syncCalls.openSync(path, flags);
+  private openSync(path: string, flags?: string, mode?: number): number {
+    const descriptor = this.disk.syncCalls.openSync(path, flags, mode);
     this.descriptors.add(descriptor);
     return descriptor;
   }
 
   /** Writes a file whole, at a path or through a descriptor the disk opened. */
-  private writeFileSync(at: string | number, held: Uint8Array | string, options?: object) {
+  private writeFileSync(at: string | number, held: Uint8Array | string, options?: WriteOptions) {
     if (typeof at === 'number') {
       this.disk.syncCalls.writeFileSync(at, held);
       return;
     }
-    const mode: unknown = Reflect.get(Object(options), 'mode');
-    this.write(at, held, typeof mode === 'number' ? mode : undefined);
+    this.disk.write(at, held, options);
   }
 
   /** Gives `done` what a file holds, or why it can't be read. */
@@ -358,9 +326,9 @@ export class MemoryDisk {
       statSync: (path: string, options?: StatSyncOptions) => this.statSync(path, options),
       realpathSync: (path: string) => this.disk.realpath(path),
       readFileSync: (path: string, options?: ReadOptions) => readAs(this.disk.bytes(path), options),
-      writeFileSync: (at: string | number, held: Uint8Array | string, options?: object) =>
+      writeFileSync: (at: string | number, held: Uint8Array | string, options?: WriteOptions) =>
         this.writeFileSync(at, held, options),
-      openSync: (path: string, flags: string) => this.openSync(path, flags),
+      openSync: (path: string, flags?: string, mode?: number) => this.openSync(path, flags, mode),
       fsyncSync: () => {},
       closeSync: (descriptor: number) => {
         this.disk.syncCalls.closeSync(descriptor);
@@ -375,8 +343,8 @@ export class MemoryDisk {
       readlinkSync: (path: string) => this.disk.syncCalls.readlinkSync(path),
       symlinkSync: (to: string, path: string) => this.disk.syncCalls.symlinkSync(to, path),
       unlinkSync: (path: string) => this.disk.syncCalls.unlinkSync(path),
-      appendFileSync: (path: string, held: Uint8Array | string, options?: { mode?: number }) =>
-        this.append(path, held, options?.mode),
+      appendFileSync: (path: string, held: Uint8Array | string, options?: WriteOptions) =>
+        this.disk.append(path, held, options),
       mkdirSync: (path: string, options: { recursive?: boolean } = {}) =>
         this.mkdir(path, options.recursive === true),
       rmSync: (path: string, options?: RmOptions) => this.disk.syncCalls.rmSync(path, options),

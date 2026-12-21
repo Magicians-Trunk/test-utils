@@ -10,50 +10,31 @@
  * The app owns every entry, so only the owner's part of a mode counts.
  */
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import {
-  bytesOf,
-  COPYFILE_EXCL,
-  MADE_MODE,
-  MAY,
-  readAs,
-  readInto,
-  refused,
-  statsOf,
-  UMASK,
-} from './memory-fs-entry.ts';
+import { COPYFILE_EXCL, MAY, readAs, refused, statsOf } from './memory-fs-entry.ts';
+import { openOn } from './memory-fs-open.ts';
+import type { OpenFile } from './memory-fs-open.ts';
 import { EntryTree } from './memory-fs-tree.ts';
 import type {
-  Entry,
-  Held,
   ReadOptions,
   ReaddirOptions,
   RmOptions,
   StatOptions,
+  WriteOptions,
 } from './memory-fs-entry.ts';
 
 export { refused };
-export type { ReadOptions, ReaddirOptions, RmOptions, StatOptions };
+export type { ReadOptions, ReaddirOptions, RmOptions, StatOptions, WriteOptions };
+
+/** A number past every file descriptor of the host, so none of this disk's is also one of its own. */
+const LAST_REAL_DESCRIPTOR = 2 ** 30;
 
 /** A disk with only its top folder, `/`. */
 export class MemoryFs {
   private readonly tree = new EntryTree();
-  /** The count of changes, which gives each new entry its inode too. */
-  private count = 0n;
   private folders = 0;
-  /** The path that each file descriptor of `openSync` holds open. */
-  private readonly descriptors = new Map<number, string>();
-  private lastDescriptor = 2;
-
-  constructor() {
-    this.tree.set(sep, this.made({ kind: 'folder' }));
-  }
-
-  /** `held`, as an entry with a new inode and `mode`, written now. */
-  private made(held: Held, mode: number = MADE_MODE[held.kind]): Entry {
-    this.count += 1n;
-    const now = Date.now();
-    return { ...held, mode, ino: this.count, bornMs: now, writtenMs: now, changed: this.count };
-  }
+  /** The file that each file descriptor of `openSync` holds open. */
+  private readonly descriptors = new Map<number, OpenFile>();
+  private lastDescriptor = LAST_REAL_DESCRIPTOR;
 
   /** The bytes of the file at a path, through any link, where its mode lets the app read it. */
   bytes(path: string): Uint8Array {
@@ -67,59 +48,14 @@ export class MemoryFs {
     return entry.bytes;
   }
 
-  /**
-   * Throws unless the folder that holds `at` lets the app change its names. `real` has found that
-   * folder already.
-   */
-  private mayChange(at: string, syscall: string, path: string): void {
-    const folder = this.tree.get(dirname(at))!;
-    if ((folder.mode & MAY.write) === 0) {
-      throw refused('EACCES', syscall, path);
-    }
-  }
-
-  /** Gives the file at `at` new bytes, written now, as a write over it in place does. */
-  private rewrite(at: string, bytes: Uint8Array): void {
-    const file = this.tree.get(at)!;
-    this.count += 1n;
-    this.tree.set(at, {
-      ...file,
-      kind: 'file',
-      bytes,
-      writtenMs: Date.now(),
-      changed: this.count,
-    });
-  }
-
-  /**
-   * Puts an entry at a path whose folder is there, and says where it really went. A file over a
-   * file is a write in place, which keeps its inode and its mode. A new entry takes `mode`.
-   */
-  private put(path: string, held: Held, syscall: string, mode?: number): string {
-    const at = this.tree.real(path, syscall);
-    const there = this.tree.get(at);
-    if (there?.kind === 'folder') {
-      throw refused('EISDIR', syscall, path);
-    }
-    if (there?.kind === 'file' && held.kind === 'file') {
-      if ((there.mode & MAY.write) === 0) {
-        throw refused('EACCES', syscall, path);
-      }
-      this.rewrite(at, held.bytes);
-      return at;
-    }
-    this.mayChange(at, syscall, path);
-    this.tree.set(at, this.made(held, mode));
-    return at;
-  }
-
   /** Makes one folder in a folder that is there, as `mkdir` without `recursive` does. */
   private makeFolder(path: string): undefined {
     const at = this.tree.real(path, 'mkdir');
     if (this.tree.get(at) !== undefined) {
       throw refused('EEXIST', 'mkdir', path);
     }
-    this.put(at, { kind: 'folder' }, 'mkdir');
+    this.tree.mayChange(at, 'mkdir', path);
+    this.tree.make(at, { kind: 'folder' });
     return undefined;
   }
 
@@ -137,8 +73,8 @@ export class MemoryFs {
     if (entry !== undefined) {
       throw refused('EEXIST', 'mkdir', path);
     }
-    this.mayChange(at, 'mkdir', path);
-    this.tree.set(at, this.made({ kind: 'folder' }));
+    this.tree.mayChange(at, 'mkdir', path);
+    this.tree.make(at, { kind: 'folder' });
     return first ?? path;
   }
 
@@ -154,7 +90,7 @@ export class MemoryFs {
     if (folder && this.tree.namesAt(at).length > 0) {
       throw refused('ENOTEMPTY', syscall, path);
     }
-    this.mayChange(at, syscall, path);
+    this.tree.mayChange(at, syscall, path);
     this.tree.delete(at);
   }
 
@@ -183,7 +119,7 @@ export class MemoryFs {
     if (entry.kind === 'folder' && options.recursive !== true) {
       throw refused('EISDIR', 'unlink', path);
     }
-    this.mayChange(at, 'unlink', path);
+    this.tree.mayChange(at, 'unlink', path);
     for (const [each] of this.tree.under(at)) {
       this.tree.delete(each);
     }
@@ -203,7 +139,7 @@ export class MemoryFs {
     if (entry.kind === 'folder' && target.startsWith(join(at, sep))) {
       throw refused('EINVAL', 'rename', to);
     }
-    this.mayChange(at, 'rename', from);
+    this.tree.mayChange(at, 'rename', from);
     if (there?.kind === 'folder' && entry.kind !== 'folder') {
       throw refused('EISDIR', 'rename', to);
     }
@@ -213,44 +149,22 @@ export class MemoryFs {
     if (there?.kind === 'folder' && this.tree.namesAt(target).length > 0) {
       throw refused('ENOTEMPTY', 'rename', to);
     }
-    this.mayChange(target, 'rename', to);
+    this.tree.mayChange(target, 'rename', to);
     const moved = this.tree.under(at);
     for (const [each] of moved) {
       this.tree.delete(each);
     }
-    this.count += 1n;
+    this.tree.change(entry);
     for (const [each, kept] of moved) {
-      const changed = each === at ? { ...kept, changed: this.count } : kept;
-      this.tree.set(join(target, relative(at, each)), changed);
+      this.tree.set(join(target, relative(at, each)), kept);
     }
-  }
-
-  /** Adds bytes to the end of a file, or makes it with them, as `appendFile` does. */
-  private append(path: string, held: Uint8Array | string): void {
-    const there = this.tree.get(this.tree.real(path, 'open'));
-    const before = there?.kind === 'file' ? there.bytes : new Uint8Array();
-    this.put(path, { kind: 'file', bytes: Buffer.concat([before, bytesOf(held)]) }, 'open');
   }
 
   /** Copies a file's bytes to a path, as `copyFile` does. */
   private copy(from: string, to: string, flags: number): void {
-    const bytes = new Uint8Array(this.bytes(from));
-    if ((flags & COPYFILE_EXCL) !== 0 && this.has(to)) {
-      throw refused('EEXIST', 'copyfile', to);
-    }
-    this.put(to, { kind: 'file', bytes }, 'copyfile');
-  }
-
-  /** Opens a file anew to write it, with `'w'`, or a file or folder to read: where it really is. */
-  private opened(path: string, flags: string): string {
-    if (flags === 'w') {
-      return this.put(path, { kind: 'file', bytes: new Uint8Array() }, 'open');
-    }
-    const { at, entry } = this.tree.found(path, 'open');
-    if ((entry.mode & MAY.read) === 0) {
-      throw refused('EACCES', 'open', path);
-    }
-    return at;
+    const bytes = this.bytes(from);
+    const flag = (flags & COPYFILE_EXCL) === 0 ? 'w' : 'wx';
+    openOn(this.tree, to, flag, undefined, 'copyfile').write(bytes);
   }
 
   /**
@@ -275,16 +189,12 @@ export class MemoryFs {
     access: async (path: string) => void this.tree.found(path, 'access'),
     /** As `readFile`: the file's bytes, or its text in an encoding. */
     readFile: async (path: string, options?: ReadOptions) => readAs(this.bytes(path), options),
-    /** As `writeFile`: makes or replaces a file, with `mode` for a new one. */
-    writeFile: async (path: string, held: Uint8Array | string, options: { mode?: number } = {}) =>
-      void this.put(
-        path,
-        { kind: 'file', bytes: bytesOf(held) },
-        'open',
-        options.mode === undefined ? undefined : options.mode & ~UMASK,
-      ),
+    /** As `writeFile`: writes a file as its `flag` says, `w` by default, with `mode` for a new one. */
+    writeFile: async (path: string, held: Uint8Array | string, options?: WriteOptions) =>
+      this.write(path, held, options),
     /** As `appendFile`: adds to the end of a file, or makes it with what it holds. */
-    appendFile: async (path: string, held: Uint8Array | string) => this.append(path, held),
+    appendFile: async (path: string, held: Uint8Array | string, options?: WriteOptions) =>
+      this.append(path, held, options),
     /** As `readdir`: a folder's names, or its entries with `withFileTypes`. */
     readdir: async (path: string, options: ReaddirOptions = {}) => this.tree.readdir(path, options),
     /** As `mkdir`: makes a folder, and with `recursive` the folders above it. */
@@ -292,19 +202,19 @@ export class MemoryFs {
       options.recursive === true ? this.makeFolders(resolve(path)) : this.makeFolder(path),
     /** As `copyFile`: copies a file, and with `COPYFILE_EXCL` refuses one there already. */
     copyFile: async (from: string, to: string, flags = 0) => this.copy(from, to, flags),
-    /** As `open`: the file at `path`, opened with `flags`. */
-    open: async (path: string, flags: string) => {
-      const at = this.opened(path, flags);
+    /** As `open`: the file at `path`, opened as `flags` say, with `mode` for a new one. */
+    open: async (path: string, flags?: string, mode?: number) => {
+      const file = openOn(this.tree, path, flags, mode);
       return {
-        /** Replaces what the open file holds. */
-        writeFile: async (held: Uint8Array | string) => this.rewrite(at, bytesOf(held)),
+        /** Writes where the last write ended, or at the end with the flag `a`. */
+        writeFile: async (held: Uint8Array | string) => file.write(held),
         /** Reads into `buffer` from `position`, and says how many bytes it read: none at the end. */
-        read: async (buffer: Uint8Array, offset: number, length: number, position: number) =>
-          readInto(this.bytes(at), buffer, offset, length, position),
+        read: async (buffer: Uint8Array, offset: number, length: number, position: number | null) =>
+          file.read(buffer, offset, length, position),
         /** Done at once, as each write is. */
         sync: async () => {},
-        /** Closes the file. */
-        close: async () => {},
+        /** Closes the file, which then refuses each read and write. */
+        close: async () => file.close(),
       };
     },
     /** As `rename`: moves what is at `from` to `to`. */
@@ -325,15 +235,21 @@ export class MemoryFs {
 
   /** The calls of `node:fs` that a JSON file's save, a read a piece at a time and a link make. */
   readonly syncCalls = {
-    /** As `openSync`: opens the file at `path` with `flags`, and gives its file descriptor. */
-    openSync: (path: string, flags: string) => {
+    /** As `openSync`: opens the file at `path` as `flags` say, and gives its file descriptor. */
+    openSync: (path: string, flags?: string, mode?: number) => {
+      const file = openOn(this.tree, path, flags, mode);
       this.lastDescriptor += 1;
-      this.descriptors.set(this.lastDescriptor, this.opened(path, flags));
+      this.descriptors.set(this.lastDescriptor, file);
       return this.lastDescriptor;
     },
-    /** As `writeFileSync` on a file descriptor: replaces what its file holds. */
-    writeFileSync: (descriptor: number, held: Uint8Array | string) =>
-      this.rewrite(this.descriptors.get(descriptor)!, bytesOf(held)),
+    /** As `writeFileSync` on a file descriptor: writes where the last write ended. */
+    writeFileSync: (descriptor: number, held: Uint8Array | string) => {
+      const file = this.descriptors.get(descriptor);
+      if (file === undefined) {
+        throw refused('EBADF', 'write', String(descriptor));
+      }
+      file.write(held);
+    },
     /** As `fsyncSync`: done at once, as each write is. */
     fsyncSync: () => {},
     /** As `closeSync`: closes a file descriptor. */
@@ -370,9 +286,14 @@ export class MemoryFs {
     this.makeFolders(resolve(path));
   }
 
-  /** Writes a file in a folder that is there. */
-  write(path: string, text: Uint8Array | string): void {
-    this.put(path, { kind: 'file', bytes: bytesOf(text) }, 'open');
+  /** Writes a file in a folder that is there, as `writeFile` does. */
+  write(path: string, held: Uint8Array | string, options?: WriteOptions): void {
+    openOn(this.tree, path, options?.flag ?? 'w', options?.mode).write(held);
+  }
+
+  /** Adds to the end of a file, or makes it with what it holds, as `appendFile` does. */
+  append(path: string, held: Uint8Array | string, options?: WriteOptions): void {
+    this.write(path, held, { ...options, flag: options?.flag ?? 'a' });
   }
 
   /** Makes a link at a path where nothing is, to where it leads. */
@@ -381,22 +302,20 @@ export class MemoryFs {
     if (this.tree.get(at) !== undefined) {
       throw refused('EEXIST', 'symlink', path);
     }
-    this.mayChange(at, 'symlink', path);
-    this.tree.set(at, this.made({ kind: 'link', to }));
+    this.tree.mayChange(at, 'symlink', path);
+    this.tree.make(at, { kind: 'link', to });
   }
 
   /** Sets the mode of what is at a path, through any link, as `chmod` does. */
   chmod(path: string, mode: number): void {
-    const { at, entry } = this.tree.found(path, 'chmod');
-    this.count += 1n;
-    this.tree.set(at, { ...entry, mode, changed: this.count });
+    const { entry } = this.tree.found(path, 'chmod');
+    this.tree.change(entry, { mode });
   }
 
   /** Sets when a file was last written, as `utimes` does. */
   touch(path: string, when: Date): void {
-    const { at, entry } = this.tree.found(path, 'utime');
-    this.count += 1n;
-    this.tree.set(at, { ...entry, writtenMs: when.getTime(), changed: this.count });
+    const { entry } = this.tree.found(path, 'utime');
+    this.tree.change(entry, { writtenMs: when.getTime() });
   }
 
   /** When what is at a path was made, as `stat` gives it in `birthtimeMs`. */

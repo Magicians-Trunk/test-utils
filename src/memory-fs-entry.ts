@@ -62,27 +62,17 @@ export interface RmOptions {
   recursive?: boolean;
 }
 
+/** What `writeFile` takes: the mode of a file it makes, and the flag it opens the file with. */
+export interface WriteOptions {
+  mode?: number;
+  flag?: string;
+}
+
 /** What `readFile` takes after its path: an encoding, alone or in its options, or none. */
 export type ReadOptions = { encoding?: BufferEncoding | null } | BufferEncoding | null;
 
 export const bytesOf = (held: Uint8Array | string) =>
   typeof held === 'string' ? new TextEncoder().encode(held) : new Uint8Array(held);
-
-/**
- * Copies `bytes` from `position` into `buffer` at `offset`, at most `length` of them, as a read of
- * an open file does, and says how many it copied: none at the end.
- */
-export function readInto(
-  bytes: Uint8Array,
-  buffer: Uint8Array,
-  offset: number,
-  length: number,
-  position: number,
-) {
-  const piece = bytes.subarray(position, position + length);
-  buffer.set(piece, offset);
-  return { bytesRead: piece.length };
-}
 
 /** The text `bytes` hold, or the bytes, as `readFile` gives them with and without an encoding. */
 export function readAs(bytes: Uint8Array, options?: ReadOptions) {

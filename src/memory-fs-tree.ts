@@ -4,15 +4,55 @@
  * leads.
  */
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { LINK_LIMIT, MAY, refused, statsOf } from './memory-fs-entry.ts';
-import type { Entry, Listed, ReaddirOptions } from './memory-fs-entry.ts';
+import { LINK_LIMIT, MADE_MODE, MAY, refused, statsOf } from './memory-fs-entry.ts';
+import type { Entry, Held, Listed, ReaddirOptions } from './memory-fs-entry.ts';
 
 /** The entries by path, with the names in each folder kept apart, so a listing reads only its own. */
 export class EntryTree {
   private readonly entries = new Map<string, Entry>();
   private readonly inFolder = new Map<string, Set<string>>();
+  /** The count of changes, which gives each new entry its inode too. */
+  private count = 0n;
   /** Whether names that differ only in case are apart. A Mac's disk usually keeps them together. */
   keepsCase = true;
+
+  /** Makes the top folder. */
+  constructor() {
+    this.make(sep, { kind: 'folder' });
+  }
+
+  /** Puts a new entry that holds `held` at a path, with a new inode and `mode`, written now. */
+  make(at: string, held: Held, mode: number = MADE_MODE[held.kind]): Entry {
+    this.count += 1n;
+    const now = Date.now();
+    const entry = {
+      ...held,
+      mode,
+      ino: this.count,
+      bornMs: now,
+      writtenMs: now,
+      changed: this.count,
+    };
+    this.set(at, entry);
+    return entry;
+  }
+
+  /** Changes an entry in place, so an open file on it sees the change. */
+  change(entry: Entry, to: { bytes?: Uint8Array; mode?: number; writtenMs?: number } = {}): void {
+    this.count += 1n;
+    Object.assign(entry, to, { changed: this.count });
+  }
+
+  /**
+   * Throws unless the folder that holds `at` lets the app change its names. `real` has found that
+   * folder already.
+   */
+  mayChange(at: string, syscall: string, path: string): void {
+    const folder = this.get(dirname(at))!;
+    if ((folder.mode & MAY.write) === 0) {
+      throw refused('EACCES', syscall, path);
+    }
+  }
 
   /** The entry at a path where it really is, if any. */
   get(at: string): Entry | undefined {
