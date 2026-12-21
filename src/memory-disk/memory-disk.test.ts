@@ -4,7 +4,7 @@ import { finished, pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { recordingDisk } from '../test/recording-disk.ts';
+import { recordingDisk } from '../../test/recording-disk.ts';
 
 const { memory, host, real, disk, sync } = recordingDisk(join(sep, 'memory-disk', 'home'));
 const at = (...parts: string[]) => join(memory.root, ...parts);

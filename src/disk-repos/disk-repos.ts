@@ -6,7 +6,7 @@
 import * as promises from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { add, commit, init } from 'isomorphic-git';
-import { TEST_AUTHOR } from './memory-repos.ts';
+import { TEST_AUTHOR } from '../memory-repos/memory-repos.ts';
 
 /**
  * The disk that `node:fs/promises` is, as isomorphic-git takes it: a plain object, as isomorphic-git

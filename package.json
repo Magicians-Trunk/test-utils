@@ -14,32 +14,32 @@
   },
   "exports": {
     "./disk-repos": {
-      "types": "./dist/disk-repos.d.ts",
-      "default": "./dist/disk-repos.js"
+      "types": "./dist/disk-repos/disk-repos.d.ts",
+      "default": "./dist/disk-repos/disk-repos.js"
     },
     "./host-disk": {
-      "types": "./dist/host-disk.d.ts",
-      "default": "./dist/host-disk.js"
+      "types": "./dist/host-disk/host-disk.d.ts",
+      "default": "./dist/host-disk/host-disk.js"
     },
     "./host-guard": {
-      "types": "./dist/host-guard.d.ts",
-      "default": "./dist/host-guard.js"
+      "types": "./dist/host-guard/host-guard.d.ts",
+      "default": "./dist/host-guard/host-guard.js"
     },
     "./memory-disk": {
-      "types": "./dist/memory-disk.d.ts",
-      "default": "./dist/memory-disk.js"
+      "types": "./dist/memory-disk/memory-disk.d.ts",
+      "default": "./dist/memory-disk/memory-disk.js"
     },
     "./memory-fs": {
-      "types": "./dist/memory-fs.d.ts",
-      "default": "./dist/memory-fs.js"
+      "types": "./dist/memory-fs/memory-fs.d.ts",
+      "default": "./dist/memory-fs/memory-fs.js"
     },
     "./memory-repos": {
-      "types": "./dist/memory-repos.d.ts",
-      "default": "./dist/memory-repos.js"
+      "types": "./dist/memory-repos/memory-repos.d.ts",
+      "default": "./dist/memory-repos/memory-repos.js"
     },
     "./test-disk": {
-      "types": "./dist/test-disk.d.ts",
-      "default": "./dist/test-disk.js"
+      "types": "./dist/test-disk/test-disk.d.ts",
+      "default": "./dist/test-disk/test-disk.js"
     }
   },
   "files": [
@@ -53,32 +53,32 @@
     },
     "exports": {
       "./disk-repos": {
-        "types": "./dist/disk-repos.d.ts",
-        "default": "./dist/disk-repos.js"
+        "types": "./dist/disk-repos/disk-repos.d.ts",
+        "default": "./dist/disk-repos/disk-repos.js"
       },
       "./host-disk": {
-        "types": "./dist/host-disk.d.ts",
-        "default": "./dist/host-disk.js"
+        "types": "./dist/host-disk/host-disk.d.ts",
+        "default": "./dist/host-disk/host-disk.js"
       },
       "./host-guard": {
-        "types": "./dist/host-guard.d.ts",
-        "default": "./dist/host-guard.js"
+        "types": "./dist/host-guard/host-guard.d.ts",
+        "default": "./dist/host-guard/host-guard.js"
       },
       "./memory-disk": {
-        "types": "./dist/memory-disk.d.ts",
-        "default": "./dist/memory-disk.js"
+        "types": "./dist/memory-disk/memory-disk.d.ts",
+        "default": "./dist/memory-disk/memory-disk.js"
       },
       "./memory-fs": {
-        "types": "./dist/memory-fs.d.ts",
-        "default": "./dist/memory-fs.js"
+        "types": "./dist/memory-fs/memory-fs.d.ts",
+        "default": "./dist/memory-fs/memory-fs.js"
       },
       "./memory-repos": {
-        "types": "./dist/memory-repos.d.ts",
-        "default": "./dist/memory-repos.js"
+        "types": "./dist/memory-repos/memory-repos.d.ts",
+        "default": "./dist/memory-repos/memory-repos.js"
       },
       "./test-disk": {
-        "types": "./dist/test-disk.d.ts",
-        "default": "./dist/test-disk.js"
+        "types": "./dist/test-disk/test-disk.d.ts",
+        "default": "./dist/test-disk/test-disk.js"
       }
     }
   },

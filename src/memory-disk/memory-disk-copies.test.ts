@@ -1,6 +1,6 @@
 import { join, sep } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
-import { recordingDisk } from '../test/recording-disk.ts';
+import { recordingDisk } from '../../test/recording-disk.ts';
 
 const {
   memory,

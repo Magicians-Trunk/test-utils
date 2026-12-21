@@ -7,7 +7,7 @@
  *     (await import('@magicians/test-utils/host-disk')).memory.promises(await original()));
  */
 import { join, sep } from 'node:path';
-import { MemoryDisk } from './memory-disk.ts';
+import { MemoryDisk } from '../memory-disk/memory-disk.ts';
 
 /** The disk, whose folder is the made-up one. */
 export const memory = new MemoryDisk(join(sep, 'memory-disk'));

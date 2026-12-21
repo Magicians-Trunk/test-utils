@@ -5,8 +5,8 @@
  *
  *   vi.mock('node:fs/promises', async () => (await import('@magicians/test-utils/test-disk')).memory.calls);
  */
-import { memoryFs } from './memory-fs.ts';
-import { memoryRepos } from './memory-repos.ts';
+import { memoryFs } from '../memory-fs/memory-fs.ts';
+import { memoryRepos } from '../memory-repos/memory-repos.ts';
 
 /** The disk every repository of a test file is on. */
 export const memory = memoryFs();

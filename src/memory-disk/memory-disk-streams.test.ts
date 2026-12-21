@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { finished } from 'node:stream/promises';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
-import { recordingDisk } from '../test/recording-disk.ts';
+import { recordingDisk } from '../../test/recording-disk.ts';
 import type { MemoryDisk } from './memory-disk.ts';
 
 const ROOT = join(sep, 'memory-disk');

@@ -6,7 +6,7 @@
  */
 import { dirname, join } from 'node:path';
 import { add, commit, indexPack, init, packObjects, setConfig, writeRef } from 'isomorphic-git';
-import type { MemoryFs } from './memory-fs.ts';
+import type { MemoryFs } from '../memory-fs/memory-fs.ts';
 
 /** Who makes each test commit, and when: always the same, so a commit's id is too. */
 export const TEST_AUTHOR = {

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { getConfig, log, readBlob, resolveRef } from 'isomorphic-git';
 import { describe, expect, it } from 'vite-plus/test';
-import { memoryFs } from './memory-fs.ts';
+import { memoryFs } from '../memory-fs/memory-fs.ts';
 import { memoryRepos, TEST_AUTHOR } from './memory-repos.ts';
 
 const memory = memoryFs();

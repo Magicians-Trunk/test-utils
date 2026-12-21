@@ -2,7 +2,7 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { recordingDisk } from '../test/recording-disk.ts';
+import { recordingDisk } from '../../test/recording-disk.ts';
 import { MemoryDisk } from './memory-disk.ts';
 
 const ROOT = join(sep, 'memory-disk', 'home');

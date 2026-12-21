@@ -5,8 +5,8 @@
 import { ReadStream, Utf8Stream, WriteStream } from 'node:fs';
 import type * as realFs from 'node:fs';
 import type * as realPromises from 'node:fs/promises';
-import { MemoryDisk } from '../src/memory-disk.ts';
-import { memoryFs } from '../src/memory-fs.ts';
+import { MemoryDisk } from '../src/memory-disk/memory-disk.ts';
+import { memoryFs } from '../src/memory-fs/memory-fs.ts';
 
 /**
  * What the second disk's descriptors are above those that the recorder gives. Both disks in memory

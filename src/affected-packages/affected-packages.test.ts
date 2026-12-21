@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { runCommandLine } from '@magicians/command-line/run';
 import { EXIT } from '@magicians/command-line/exit-codes';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { memory } from '../host-disk.ts';
+import { memory } from '../host-disk/host-disk.ts';
 import { affectedPackages } from './affected-packages.ts';
 import * as git from './git.ts';
 
 vi.mock('node:fs', async (original) =>
-  (await import('../host-disk.ts')).memory.sync(await original()),
+  (await import('../host-disk/host-disk.ts')).memory.sync(await original()),
 );
 vi.mock('./git.ts');
 
