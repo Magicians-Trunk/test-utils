@@ -100,7 +100,7 @@ export class MemoryFs {
       throw refused('ENOTEMPTY', syscall, path);
     }
     this.tree.mayChange(at, syscall, path);
-    this.tree.delete(at);
+    this.tree.remove(at, entry);
   }
 
   /**
@@ -129,8 +129,8 @@ export class MemoryFs {
       throw refused('EISDIR', 'unlink', path);
     }
     this.tree.mayChange(at, 'unlink', path);
-    for (const [each] of this.tree.under(at)) {
-      this.tree.delete(each);
+    for (const [each, gone] of this.tree.under(at)) {
+      this.tree.remove(each, gone);
     }
   }
 
@@ -159,6 +159,9 @@ export class MemoryFs {
       throw refused('ENOTEMPTY', 'rename', to);
     }
     this.tree.mayChange(target, 'rename', to);
+    if (there !== undefined) {
+      this.tree.remove(target, there);
+    }
     const moved = this.tree.under(at);
     for (const [each] of moved) {
       this.tree.delete(each);

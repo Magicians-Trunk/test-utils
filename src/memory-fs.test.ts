@@ -408,4 +408,27 @@ describe('memoryFs, as an app reads and saves', () => {
     disk.removeAll(`${root}/d`);
     expect(disk.names(root)).toEqual([]);
   });
+
+  it('moves the time of change of a file that loses one of its names', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.write(`${root}/a`, 'one');
+    disk.mkdir(`${root}/d`);
+    const goes = {
+      unlink: () => disk.calls.unlink(`${root}/unlink`),
+      rm: () => disk.calls.rm(`${root}/rm`),
+      rename: () => {
+        disk.write(`${root}/new`, 'two');
+        return disk.calls.rename(`${root}/new`, `${root}/rename`);
+      },
+      'd/a': () => disk.calls.rm(`${root}/d`, { recursive: true }),
+    };
+    for (const [name, go] of Object.entries(goes)) {
+      disk.hardLink(`${root}/a`, `${root}/${name}`);
+      const before = Number(disk.stats(`${root}/a`).ctimeMs);
+      await go();
+      expect(disk.stats(`${root}/a`).ctimeMs).toBeGreaterThan(before);
+    }
+    expect(disk.text(`${root}/a`)).toBe('one');
+  });
 });

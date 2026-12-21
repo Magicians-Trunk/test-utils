@@ -84,6 +84,12 @@ export class EntryTree {
     this.entries.set(at, entry);
   }
 
+  /** Takes the entry at a path away for good. A file with another name left has changed. */
+  remove(at: string, entry: Entry): void {
+    this.change(entry);
+    this.delete(at);
+  }
+
   /** Takes the entry at a path away, and its name from its folder's names. */
   delete(at: string): void {
     this.entries.delete(at);
