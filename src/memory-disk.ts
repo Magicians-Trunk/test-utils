@@ -283,7 +283,7 @@ export class MemoryDisk {
     return descriptor;
   }
 
-  /** Writes a file whole, at a path or through a descriptor the disk opened. */
+  /** Writes a file at a path as its flag says, or through a descriptor the disk opened. */
   private writeFileSync(at: string | number, held: Uint8Array | string, options?: WriteOptions) {
     if (typeof at === 'number') {
       this.disk.syncCalls.writeFileSync(at, held);
