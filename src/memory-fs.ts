@@ -1,388 +1,93 @@
 /**
- * A folder tree held in memory, with links, for tests that wait on no real disk. Its `calls` answer
- * the `node:fs/promises` calls of a save, of an app's reads and output files, and of
- * isomorphic-git, which takes them as its `fs`. Its `syncCalls` answer the `node:fs` calls of a
- * JSON file's save and of a read a piece at a time. It refuses as the system does, with its codes:
- * what is not there (ENOENT), a file where a folder should be (ENOTDIR or EEXIST), a folder where a
- * file should be (EISDIR), a folder that is not empty (ENOTEMPTY) and what a mode keeps from the
- * app (EACCES).
- * A link leads where it names, and a call follows it as the system does. A sync is done at once.
- * The app owns every entry, so only the owner's part of a mode counts.
+ * A disk in memory for tests that wait on no real disk: `memoryNodeFs` of `@magicians/filesystem`,
+ * which answers as node does, with the helpers that a test makes and checks its files with. Its
+ * `calls` stand in for `node:fs/promises`, and isomorphic-git takes them in its `fs`. Its
+ * `syncCalls` stand in for `node:fs`.
  */
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { COPYFILE_EXCL, MAY, readAs, refused, statsOf } from './memory-fs-entry.ts';
-import { openOn } from './memory-fs-open.ts';
-import type { OpenFile } from './memory-fs-open.ts';
-import { EntryTree } from './memory-fs-tree.ts';
-import type {
-  ReadOptions,
-  ReaddirOptions,
-  RmOptions,
-  StatOptions,
-  WriteOptions,
-} from './memory-fs-entry.ts';
+import { join, sep } from 'node:path';
+import { getSystemErrorMap } from 'node:util';
+import { memoryNodeFs } from '@magicians/filesystem/memory-node-fs';
+import type { MemoryNodeFs } from '@magicians/filesystem/memory-node-fs';
 
-export { refused };
-export type { ReadOptions, ReaddirOptions, RmOptions, StatOptions, WriteOptions };
-
-/** A number past every file descriptor of the host, so none of this disk's is also one of its own. */
-const LAST_REAL_DESCRIPTOR = 2 ** 30;
+/**
+ * What the system throws for a call on a path, with node's text, for a call that a test makes fail.
+ * `code` is one of the system's, such as `EACCES`.
+ */
+export function refused(code: string, syscall: string, path: string) {
+  const [errno, [, text]] = [...getSystemErrorMap()].find(([, [name]]) => name === code)!;
+  const message = `${code}: ${text}, ${syscall} '${path}'`;
+  return Object.assign(new Error(message), { errno, code, syscall, path });
+}
 
 /** A disk with only its top folder, `/`. */
 export class MemoryFs {
-  private readonly tree = new EntryTree();
+  private readonly disk = memoryNodeFs();
   private folders = 0;
-  /** The file that each file descriptor of `openSync` holds open. */
-  private readonly descriptors = new Map<number, OpenFile>();
-  private lastDescriptor = LAST_REAL_DESCRIPTOR;
 
-  /** The bytes of the file at a path, through any link, where its mode lets the app read it. */
-  bytes(path: string): Uint8Array {
-    const { entry } = this.tree.found(path, 'open');
-    if (entry.kind !== 'file') {
-      throw refused('EISDIR', 'read', path);
-    }
-    if ((entry.mode & MAY.read) === 0) {
-      throw refused('EACCES', 'open', path);
-    }
-    return entry.bytes;
-  }
+  /** The calls of `node:fs/promises` on this disk, for `vi.mock` or isomorphic-git. */
+  readonly calls: MemoryNodeFs['promises'] = this.disk.promises;
 
-  /** Makes one folder in a folder that is there, as `mkdir` without `recursive` does. */
-  private makeFolder(path: string): undefined {
-    const at = this.tree.real(path, 'mkdir');
-    if (this.tree.get(at) !== undefined) {
-      throw refused('EEXIST', 'mkdir', path);
-    }
-    this.tree.mayChange(at, 'mkdir', path);
-    this.tree.make(at, { kind: 'folder' });
-    return undefined;
-  }
-
-  /** Makes a folder and those on the way, as `mkdir` with `recursive` does: the first it made. */
-  private makeFolders(path: string): string | undefined {
-    if (path === sep) {
-      return undefined;
-    }
-    const first = this.makeFolders(dirname(path));
-    const at = this.tree.real(path, 'mkdir');
-    const entry = this.tree.get(at);
-    if (entry?.kind === 'folder') {
-      return first;
-    }
-    if (entry !== undefined) {
-      throw refused('EEXIST', 'mkdir', path);
-    }
-    this.tree.mayChange(at, 'mkdir', path);
-    this.tree.make(at, { kind: 'folder' });
-    return first ?? path;
-  }
-
-  /** Takes away the entry at a path, without following a link at its end. */
-  private remove(path: string, syscall: string, folder: boolean): void {
-    const { at, entry } = this.tree.found(path, syscall, false);
-    if (folder && entry.kind !== 'folder') {
-      throw refused('ENOTDIR', syscall, path);
-    }
-    if (!folder && entry.kind === 'folder') {
-      throw refused('EISDIR', syscall, path);
-    }
-    if (folder && this.tree.namesAt(at).length > 0) {
-      throw refused('ENOTEMPTY', syscall, path);
-    }
-    this.tree.mayChange(at, syscall, path);
-    this.tree.delete(at);
-  }
-
-  /**
-   * Takes a path away, and with `recursive` a folder and all under it, as `rm` does. With `force`,
-   * a path that is not there, or that a missing folder on the way leaves out, is no refusal.
-   */
-  private removePath(path: string, options: RmOptions = {}): void {
-    const force = options.force === true;
-    let at: string;
-    try {
-      at = this.tree.real(path, 'unlink', false);
-    } catch (error) {
-      if (force && Reflect.get(Object(error), 'code') === 'ENOENT') {
-        return;
-      }
-      throw error;
-    }
-    const entry = this.tree.get(at);
-    if (entry === undefined) {
-      if (!force) {
-        throw refused('ENOENT', 'unlink', path);
-      }
-      return;
-    }
-    if (entry.kind === 'folder' && options.recursive !== true) {
-      throw refused('EISDIR', 'unlink', path);
-    }
-    this.tree.mayChange(at, 'unlink', path);
-    for (const [each] of this.tree.under(at)) {
-      this.tree.delete(each);
-    }
-  }
-
-  /**
-   * Moves what is at a path, and all under it, to another, as `rename` does. A move of a path to
-   * itself, or to another name of the same file, changes nothing, and a folder can't go into itself.
-   */
-  private move(from: string, to: string): void {
-    const { at, entry } = this.tree.found(from, 'rename', false);
-    const target = this.tree.real(to, 'rename', false);
-    const there = this.tree.get(target);
-    if (there === entry) {
-      return;
-    }
-    if (entry.kind === 'folder' && target.startsWith(join(at, sep))) {
-      throw refused('EINVAL', 'rename', to);
-    }
-    this.tree.mayChange(at, 'rename', from);
-    if (there?.kind === 'folder' && entry.kind !== 'folder') {
-      throw refused('EISDIR', 'rename', to);
-    }
-    if (there !== undefined && there.kind !== 'folder' && entry.kind === 'folder') {
-      throw refused('ENOTDIR', 'rename', to);
-    }
-    if (there?.kind === 'folder' && this.tree.namesAt(target).length > 0) {
-      throw refused('ENOTEMPTY', 'rename', to);
-    }
-    this.tree.mayChange(target, 'rename', to);
-    const moved = this.tree.under(at);
-    for (const [each] of moved) {
-      this.tree.delete(each);
-    }
-    this.tree.change(entry);
-    for (const [each, kept] of moved) {
-      this.tree.set(join(target, relative(at, each)), kept);
-    }
-  }
-
-  /** Copies a file's bytes to a path, as `copyFile` does. */
-  private copy(from: string, to: string, flags: number): void {
-    const bytes = this.bytes(from);
-    const flag = (flags & COPYFILE_EXCL) === 0 ? 'w' : 'wx';
-    openOn(this.tree, to, flag, undefined, 'copyfile').write(bytes);
-  }
-
-  /**
-   * A file's bytes a piece at a time, as a stream of `createReadStream` gives them.
-   *
-   * @yields The file's bytes, in one piece.
-   */
-  private async *pieces(path: string): AsyncGenerator<Uint8Array> {
-    yield new Uint8Array(this.bytes(path));
-  }
-
-  /** The calls of `node:fs/promises` that this disk answers, for `vi.mock` or isomorphic-git. */
-  readonly calls = {
-    /** As `lstat`: what is at `path`, not through a last link. */
-    lstat: async (path: string, options?: StatOptions) => this.syncCalls.lstatSync(path, options),
-    /** As `stat`: what is at `path`, through any link. */
-    stat: async (path: string, options?: StatOptions) =>
-      statsOf(this.tree.found(path, 'stat').entry, options),
-    /** As `realpath`: where `path` really is, through every link on it. */
-    realpath: async (path: string) => this.tree.found(path, 'realpath').at,
-    /** As `access`: refuses when nothing is at `path`. */
-    access: async (path: string) => void this.tree.found(path, 'access'),
-    /** As `readFile`: the file's bytes, or its text in an encoding. */
-    readFile: async (path: string, options?: ReadOptions) => readAs(this.bytes(path), options),
-    /** As `writeFile`: writes a file as its `flag` says, `w` by default, with `mode` for a new one. */
-    writeFile: async (path: string, held: Uint8Array | string, options?: WriteOptions) =>
-      this.write(path, held, options),
-    /** As `appendFile`: adds to the end of a file, or makes it with what it holds. */
-    appendFile: async (path: string, held: Uint8Array | string, options?: WriteOptions) =>
-      this.append(path, held, options),
-    /** As `readdir`: a folder's names, or its entries with `withFileTypes`. */
-    readdir: async (path: string, options: ReaddirOptions = {}) => this.tree.readdir(path, options),
-    /** As `mkdir`: makes a folder, and with `recursive` the folders above it. */
-    mkdir: async (path: string, options: { recursive?: boolean } = {}) =>
-      options.recursive === true ? this.makeFolders(resolve(path)) : this.makeFolder(path),
-    /** As `copyFile`: copies a file, and with `COPYFILE_EXCL` refuses one there already. */
-    copyFile: async (from: string, to: string, flags = 0) => this.copy(from, to, flags),
-    /** As `open`: the file at `path`, opened as `flags` say, with `mode` for a new one. */
-    open: async (path: string, flags?: string, mode?: number) => {
-      const file = openOn(this.tree, path, flags, mode);
-      return {
-        /** Writes where the last write ended, or at the end with the flag `a`. */
-        writeFile: async (held: Uint8Array | string) => file.write(held),
-        /** Reads into `buffer` from `position`, and says how many bytes it read: none at the end. */
-        read: async (buffer: Uint8Array, offset: number, length: number, position: number | null) =>
-          file.read(buffer, offset, length, position),
-        /** Done at once, as each write is. */
-        sync: async () => {},
-        /** Closes the file, which then refuses each read and write. */
-        close: async () => file.close(),
-      };
-    },
-    /** As `rename`: moves what is at `from` to `to`. */
-    rename: async (from: string, to: string) => this.move(from, to),
-    /** As `rm`: removes what is at `path`, and a folder whole with `recursive`. */
-    rm: async (path: string, options?: RmOptions) => this.removePath(path, options),
-    /** As `rmdir`: removes an empty folder. */
-    rmdir: async (path: string) => this.remove(path, 'rmdir', true),
-    /** As `unlink`: removes a file or a link. */
-    unlink: async (path: string) => this.remove(path, 'unlink', false),
-    /** As `readlink`: where the link at `path` leads. */
-    readlink: async (path: string) => this.syncCalls.readlinkSync(path),
-    /** As `symlink`: makes a link at `path` that leads to `to`. */
-    symlink: async (to: string, path: string) => this.link(to, path),
-    /** As `chmod`: sets the mode of what is at `path`. */
-    chmod: async (path: string, mode: number) => this.chmod(path, mode),
-  };
-
-  /** The calls of `node:fs` that a JSON file's save, a read a piece at a time and a link make. */
-  readonly syncCalls = {
-    /** As `openSync`: opens the file at `path` as `flags` say, and gives its file descriptor. */
-    openSync: (path: string, flags?: string, mode?: number) => {
-      const file = openOn(this.tree, path, flags, mode);
-      this.lastDescriptor += 1;
-      this.descriptors.set(this.lastDescriptor, file);
-      return this.lastDescriptor;
-    },
-    /** As `writeFileSync` on a file descriptor: writes where the last write ended. */
-    writeFileSync: (descriptor: number, held: Uint8Array | string) => {
-      const file = this.descriptors.get(descriptor);
-      if (file === undefined) {
-        throw refused('EBADF', 'write', String(descriptor));
-      }
-      file.write(held);
-    },
-    /** As `fsyncSync`: done at once, as each write is. */
-    fsyncSync: () => {},
-    /** As `closeSync`: closes a file descriptor. */
-    closeSync: (descriptor: number) => void this.descriptors.delete(descriptor),
-    /** As `renameSync`: moves what is at `from` to `to`. */
-    renameSync: (from: string, to: string) => this.move(from, to),
-    /** As `copyFileSync`: copies a file, and with `COPYFILE_EXCL` refuses one there already. */
-    copyFileSync: (from: string, to: string, flags = 0) => this.copy(from, to, flags),
-    /** As `rmSync`: removes what is at `path`, and a folder whole with `recursive`. */
-    rmSync: (path: string, options?: RmOptions) => this.removePath(path, options),
-    /** As `createReadStream`: the file's bytes, a piece at a time. */
-    createReadStream: (path: string) => this.pieces(path),
-    /** As `lstatSync`: what is at `path`, not through a last link. */
-    lstatSync: (path: string, options?: StatOptions) =>
-      statsOf(this.tree.found(path, 'lstat', false).entry, options),
-    /** As `readlinkSync`: where the link at `path` leads. */
-    readlinkSync: (path: string) => this.tree.readlink(path),
-    /** As `symlinkSync`: makes a link at `path` that leads to `to`. */
-    symlinkSync: (to: string, path: string) => this.link(to, path),
-    /** As `unlinkSync`: removes a file or a link. */
-    unlinkSync: (path: string) => this.remove(path, 'unlink', false),
-  };
+  /** The calls of `node:fs` on this disk, for `vi.mock`. */
+  readonly syncCalls: MemoryNodeFs['fs'] = this.disk.fs;
 
   /** A new empty folder, as a test's own. */
   folder(): string {
     this.folders += 1;
     const path = join(sep, `folder-${this.folders}`);
-    this.makeFolders(path);
+    this.mkdir(path);
     return path;
   }
 
   /** Makes a folder and those on the way. */
   mkdir(path: string): void {
-    this.makeFolders(resolve(path));
+    this.syncCalls.mkdirSync(path, { recursive: true });
   }
 
-  /** Writes a file in a folder that is there, as `writeFile` does. */
-  write(path: string, held: Uint8Array | string, options?: WriteOptions): void {
-    openOn(this.tree, path, options?.flag ?? 'w', options?.mode).write(held);
-  }
-
-  /** Adds to the end of a file, or makes it with what it holds, as `appendFile` does. */
-  append(path: string, held: Uint8Array | string, options?: WriteOptions): void {
-    this.write(path, held, { ...options, flag: options?.flag ?? 'a' });
+  /** Writes a file in a folder that is there. */
+  write(path: string, held: Uint8Array | string): void {
+    this.syncCalls.writeFileSync(path, held);
   }
 
   /** Makes a link at a path where nothing is, to where it leads. */
   link(to: string, path: string): void {
-    const at = this.tree.real(path, 'symlink', false);
-    if (this.tree.get(at) !== undefined) {
-      throw refused('EEXIST', 'symlink', path);
-    }
-    this.tree.mayChange(at, 'symlink', path);
-    this.tree.make(at, { kind: 'link', to });
+    this.syncCalls.symlinkSync(to, path);
   }
 
-  /**
-   * Gives a file a second name, as `link` does. The two names are one file, which stays while one of
-   * them does. A second name for a link is one for the file that it leads to, as on macOS.
-   */
-  hardLink(existing: string, path: string): void {
-    const { entry } = this.tree.found(existing, 'link');
-    if (entry.kind === 'folder') {
-      throw refused('EPERM', 'link', existing);
-    }
-    const at = this.tree.real(path, 'link', false);
-    if (this.tree.get(at) !== undefined) {
-      throw refused('EEXIST', 'link', path);
-    }
-    this.tree.mayChange(at, 'link', path);
-    this.tree.set(at, entry);
-    this.tree.change(entry);
-  }
-
-  /** Sets the mode of what is at a path, through any link, as `chmod` does. */
+  /** Sets the mode of what is at a path, through any link. */
   chmod(path: string, mode: number): void {
-    const { entry } = this.tree.found(path, 'chmod');
-    this.tree.change(entry, { mode });
-  }
-
-  /** Sets when a file was last written, as `utimes` does. */
-  touch(path: string, when: Date): void {
-    const { entry } = this.tree.found(path, 'utime');
-    this.tree.change(entry, { writtenMs: when.getTime() });
-  }
-
-  /** When what is at a path was made, as `stat` gives it in `birthtimeMs`. */
-  bornAt(path: string): number {
-    return this.tree.found(path, 'stat').entry.bornMs;
-  }
-
-  /** Takes away what is at a path, and a folder with all under it. */
-  removeAll(path: string): void {
-    this.removePath(path, { recursive: true });
+    this.syncCalls.chmodSync(path, mode);
   }
 
   /** Whether the disk keeps names apart that differ only in case. A Mac's usually does not. */
   keepCaseApart(keeps: boolean): void {
-    this.tree.keepsCase = keeps;
+    this.disk.ignoreCase(!keeps);
   }
 
   /** What a file holds, as text, through any link. */
   text(path: string): string {
-    return new TextDecoder().decode(this.bytes(path));
+    return new TextDecoder().decode(Buffer.from(this.syncCalls.readFileSync(path)));
   }
 
   /** Whether anything is at a path, through any link: not when a folder on the way is gone. */
   has(path: string): boolean {
-    try {
-      return this.tree.get(this.tree.real(path, 'access')) !== undefined;
-    } catch {
-      return false;
-    }
+    return this.syncCalls.existsSync(path);
   }
 
-  /** The names in a folder, in order, and with `recursive` the paths of all under it. */
+  /**
+   * The names in a folder, in order, and with `recursive` the paths of all under it. It goes into no
+   * linked folder, where a recursive `readdirSync` does.
+   */
   names(path: string, recursive = false): string[] {
-    return this.tree.paths(path, recursive).toSorted();
-  }
-
-  /** What `readdir` gives for a folder, at once. */
-  listing(path: string, options: ReaddirOptions = {}) {
-    return this.tree.readdir(path, options);
-  }
-
-  /** What `stat` gives for what is at a path, through any link, at once. */
-  stats(path: string, options?: StatOptions) {
-    return statsOf(this.tree.found(path, 'stat').entry, options);
-  }
-
-  /** Where a path really is, through every link on it. */
-  realpath(path: string): string {
-    return this.tree.found(path, 'realpath').at;
+    const names = this.syncCalls.readdirSync(path).map(String);
+    const under = names.filter(
+      (name) => recursive && this.syncCalls.lstatSync(join(path, name)).isDirectory(),
+    );
+    return [
+      ...names,
+      ...under.flatMap((name) =>
+        this.names(join(path, name), true).map((each) => join(name, each)),
+      ),
+    ].toSorted();
   }
 }
 
