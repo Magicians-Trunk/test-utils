@@ -2,11 +2,10 @@
 The shared test tooling of a workspace: the host guard, disks and git repositories in memory, and a command that lists the packages a change affects. A test that uses it starts no process, reaches none of the host's trust, and waits on no real disk. Use it in the tests of a package that reads or writes files, runs host tools, or makes git repositories. Use the command in the CI of a pnpm workspace.
 
 ## Install @magicians/test-utils
-The package is not on npm. Install it from its public Git repository, [Magicians-Trunk/test-utils](https://github.com/Magicians-Trunk/test-utils). It is a dev dependency, since only tests and CI use it:
+Install the package from npm. It is a dev dependency, since only tests and CI use it:
 ```
-pnpm add -D github:Magicians-Trunk/test-utils
+pnpm add -D @magicians/test-utils
 ```
-pnpm builds a package from a Git repository only when `allowBuilds` in `pnpm-workspace.yaml` names the package at its commit. pnpm stops, and prints the entry to add. Add the entry. Then run the command again.
 
 ## Concepts
 This page uses these terms:
@@ -67,11 +66,13 @@ The command `affected-packages` runs in any pnpm workspace that is in a git repo
 
 This script, for `sh` or `bash`, runs the tests that a pull request into `main` affects:
 ```
-selection=$(pnpm exec affected-packages --base origin/main --ignore '*.md')
+selection=$(pnpm exec affected-packages --base origin/main --ignore '*.md') || exit
 if [ "$selection" != none ]; then
   pnpm $selection run test
 fi
 ```
+When the command fails, such as in a clone that does not have the whole history, `|| exit` stops the script with the command's exit code.
+
 The start of the change is one of two options:
 
 * `--base` - a branch or a commit that the change left. The command reads what the current branch changes since then. Use it for a pull request.
@@ -79,12 +80,12 @@ The start of the change is one of two options:
 
 The command prints one of three answers on stdout, and the reason on stderr:
 
-* `-r` - every package. A changed file that is in no package, such as the lockfile, can affect each one.
-* `--filter` arguments - the changed packages and their dependents. They leave out the top folder of the workspace.
+* `-r` - every package. A changed file that is in no package, such as the lockfile, can affect each one. The command also prints `-r` when the folder of a changed package has a character that a shell or a filter reads in its own way, such as a space or a brace.
+* `--filter` arguments - the changed packages and their dependents. They leave out the top folder of the workspace. Each path starts at the folder that the command runs in, so give the arguments to `pnpm` or `vp run` in the same folder.
 * `none` - no package, since `--ignore` matches each changed file.
 
-`--ignore` takes the patterns of a `.gitignore` file at the top of the git repository, with a comma between two patterns. A pattern that starts with `!` takes a file back. For example, `'*.md,!**/fixtures/**'` ignores Markdown, but not in a folder of test fixtures. With no `--ignore`, the command ignores no file.
-With `--json`, the command prints the selection, its reason, the folders of the changed packages, and the arguments as JSON. For each option and exit code, run `pnpm exec affected-packages --help`.
+`--ignore` takes the patterns of a `.gitignore` file at the top of the git repository, with a comma between two patterns. The last pattern that matches a file decides, and a pattern that starts with `!` takes a file back. For example, `'*.md,!**/fixtures/**'` ignores Markdown, but not in a folder of test fixtures. A pattern can't take back a file when a different one ignores a folder that holds it, as in git. So `'docs/,!docs/fixtures/'` ignores all of `docs`. To take back a part of a folder, ignore what is in the folder: `'docs/*,!docs/fixtures/'`. With no `--ignore`, the command ignores no file.
+With `--json`, the command prints the selection, its reason, the folders of the changed packages from the top of the workspace, and the arguments as JSON. For each option and exit code, run `pnpm exec affected-packages --help`.
 
 ## Develop @magicians/test-utils
 Run each check in the package folder. To lint the code, run this command:
@@ -107,7 +108,7 @@ To build the package, run this command:
 ```
 vp run build
 ```
-The build writes the JavaScript and the types of each export into `dist`. A copy of the package that pnpm installs from Git builds `dist` when it installs.
+The build writes the JavaScript and the types of each export into `dist`, which the npm package holds.
 To find unused files, exports and dependencies, run this command:
 ```
 vp run knip
