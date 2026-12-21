@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { getConfig, log, readBlob, resolveRef } from 'isomorphic-git';
 import { describe, expect, it } from 'vite-plus/test';
-import { memoryFs } from './memory-fs.ts';
+import { memoryFs } from '../memory-fs/memory-fs.ts';
 import { memoryRepos, TEST_AUTHOR } from './memory-repos.ts';
 
 const memory = memoryFs();
@@ -69,7 +69,9 @@ describe('linkedWorktree()', () => {
     expect(memory.text(join(worktree, '.git'))).toBe(`gitdir: ${own}\n`);
     expect(memory.text(join(own, 'HEAD'))).toBe('ref: refs/heads/feature\n');
     expect(memory.text(join(own, 'commondir'))).toBe('../..\n');
-    expect(memory.bytes(join(own, 'index'))).toEqual(memory.bytes(join(repo, '.git', 'index')));
+    expect(await memory.calls.readFile(join(own, 'index'))).toEqual(
+      await memory.calls.readFile(join(repo, '.git', 'index')),
+    );
     expect(await resolveRef({ fs, dir: repo, ref: 'feature' })).toBe(head);
   });
 });

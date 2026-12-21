@@ -1,18 +1,40 @@
 /**
- * The TypeScript Language Idioms page (docs/standards/language-idioms/typescript.md), with the real
- * slop check and the repository's `.aislop/config.yml`. For each idiom that an aislop rule keeps, a
- * small sample breaks it, and the rule must report it. A file that keeps every idiom must get no
+ * The TypeScript idioms of this repository, with the real slop check and the repository's
+ * `.aislop/config.yml`. For each idiom that an aislop rule keeps, a small sample breaks it, and the
+ * rule must report it. A file that keeps every idiom must get no
  * finding. aislop's rules run only in aislop, so only this check shows that the config turns each
  * one on.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 
+/** The slop check's config, by its path from the repository's root. */
+const CONFIG = join('.aislop', 'config.yml');
+
+/** The nearest folder from `folder` up that holds the slop check's config. */
+function rootFrom(folder: string): string {
+  if (existsSync(join(folder, CONFIG))) {
+    return folder;
+  }
+  if (dirname(folder) === folder) {
+    throw new Error(`No folder above this check holds ${CONFIG}.`);
+  }
+  return rootFrom(dirname(folder));
+}
+
 /** The repository's root, which holds the slop check and its config. */
-const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
+const ROOT = rootFrom(import.meta.dirname);
 /** The exit statuses of a slop check that ran: 0 when it found nothing, and 1 when it found some. */
 const RAN = new Set([0, 1]);
 
@@ -30,8 +52,7 @@ interface Finding {
 }
 
 /**
- * Files that keep every idiom, in the forms the page allows, as config's idioms live check holds
- * them. The slop check must find nothing in them, in any of these forms. They hold an inline
+ * Files that keep every idiom, in each form that the idioms allow. The slop check must find nothing in them, in any of these forms. They hold an inline
  * callback of one expression, and a closure that captures a value for each call. They hold a
  * module-level arrow of one expression, and an arrow whose const carries a type. They hold a
  * double-quoted string that holds a single quote, and numbers in a module-level const's value. The
@@ -148,7 +169,7 @@ function folderOf(files: Record<string, string>): string {
  */
 function slopChecked(folder: string): Finding[] {
   mkdirSync(join(folder, '.aislop'));
-  copyFileSync(join(ROOT, '.aislop', 'config.yml'), join(folder, '.aislop', 'config.yml'));
+  copyFileSync(join(ROOT, CONFIG), join(folder, CONFIG));
   writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'idioms', type: 'module' }));
   const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(folder) };
   const result = spawnSync('vp', ['exec', 'aislop', 'ci', folder], {

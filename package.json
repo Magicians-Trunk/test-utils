@@ -8,35 +8,38 @@
   "license": "Apache-2.0",
   "packageManager": "pnpm@11.13.1",
   "type": "module",
-  "description": "Shared test tooling: the host guard, disks and git repositories in memory, and the CI filter that picks the packages a change affects.",
+  "description": "Shared test tooling: the host guard, disks and git repositories in memory, and a command that lists the packages a change affects.",
+  "bin": {
+    "affected-packages": "./dist/affected-packages/bin.js"
+  },
   "exports": {
     "./disk-repos": {
-      "types": "./dist/disk-repos.d.ts",
-      "default": "./dist/disk-repos.js"
+      "types": "./dist/disk-repos/disk-repos.d.ts",
+      "default": "./dist/disk-repos/disk-repos.js"
     },
     "./host-disk": {
-      "types": "./dist/host-disk.d.ts",
-      "default": "./dist/host-disk.js"
+      "types": "./dist/host-disk/host-disk.d.ts",
+      "default": "./dist/host-disk/host-disk.js"
     },
     "./host-guard": {
-      "types": "./dist/host-guard.d.ts",
-      "default": "./dist/host-guard.js"
+      "types": "./dist/host-guard/host-guard.d.ts",
+      "default": "./dist/host-guard/host-guard.js"
     },
     "./memory-disk": {
-      "types": "./dist/memory-disk.d.ts",
-      "default": "./dist/memory-disk.js"
+      "types": "./dist/memory-disk/memory-disk.d.ts",
+      "default": "./dist/memory-disk/memory-disk.js"
     },
     "./memory-fs": {
-      "types": "./dist/memory-fs.d.ts",
-      "default": "./dist/memory-fs.js"
+      "types": "./dist/memory-fs/memory-fs.d.ts",
+      "default": "./dist/memory-fs/memory-fs.js"
     },
     "./memory-repos": {
-      "types": "./dist/memory-repos.d.ts",
-      "default": "./dist/memory-repos.js"
+      "types": "./dist/memory-repos/memory-repos.d.ts",
+      "default": "./dist/memory-repos/memory-repos.js"
     },
     "./test-disk": {
-      "types": "./dist/test-disk.d.ts",
-      "default": "./dist/test-disk.js"
+      "types": "./dist/test-disk/test-disk.d.ts",
+      "default": "./dist/test-disk/test-disk.js"
     }
   },
   "files": [
@@ -45,34 +48,37 @@
     "NOTICE"
   ],
   "publishConfig": {
+    "bin": {
+      "affected-packages": "./dist/affected-packages/bin.js"
+    },
     "exports": {
       "./disk-repos": {
-        "types": "./dist/disk-repos.d.ts",
-        "default": "./dist/disk-repos.js"
+        "types": "./dist/disk-repos/disk-repos.d.ts",
+        "default": "./dist/disk-repos/disk-repos.js"
       },
       "./host-disk": {
-        "types": "./dist/host-disk.d.ts",
-        "default": "./dist/host-disk.js"
+        "types": "./dist/host-disk/host-disk.d.ts",
+        "default": "./dist/host-disk/host-disk.js"
       },
       "./host-guard": {
-        "types": "./dist/host-guard.d.ts",
-        "default": "./dist/host-guard.js"
+        "types": "./dist/host-guard/host-guard.d.ts",
+        "default": "./dist/host-guard/host-guard.js"
       },
       "./memory-disk": {
-        "types": "./dist/memory-disk.d.ts",
-        "default": "./dist/memory-disk.js"
+        "types": "./dist/memory-disk/memory-disk.d.ts",
+        "default": "./dist/memory-disk/memory-disk.js"
       },
       "./memory-fs": {
-        "types": "./dist/memory-fs.d.ts",
-        "default": "./dist/memory-fs.js"
+        "types": "./dist/memory-fs/memory-fs.d.ts",
+        "default": "./dist/memory-fs/memory-fs.js"
       },
       "./memory-repos": {
-        "types": "./dist/memory-repos.d.ts",
-        "default": "./dist/memory-repos.js"
+        "types": "./dist/memory-repos/memory-repos.d.ts",
+        "default": "./dist/memory-repos/memory-repos.js"
       },
       "./test-disk": {
-        "types": "./dist/test-disk.d.ts",
-        "default": "./dist/test-disk.js"
+        "types": "./dist/test-disk/test-disk.d.ts",
+        "default": "./dist/test-disk/test-disk.js"
       }
     }
   },
@@ -81,12 +87,16 @@
     "format": "vp fmt",
     "prepack": "vp run build",
     "slop:check": "aislop ci",
-    "knip": "knip --tsConfig tsconfig.build.json"
+    "knip": "knip --tsConfig tsconfig.build.json",
+    "live:check": "vp test run --config vitest.live.config.ts"
   },
   "dependencies": {
     "@magicians/command-line": "^0.1.0",
+    "@magicians/filesystem": "^0.2.0",
     "citty": "^0.2.2",
+    "ignore": "^7.0.14",
     "isomorphic-git": "^1.44.19",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,5 +1,11 @@
+import type * as promises from 'node:fs/promises';
+import { constants } from 'node:os';
 import { describe, expect, it } from 'vite-plus/test';
-import { memoryFs } from './memory-fs.ts';
+import { memoryFs, refused } from './memory-fs.ts';
+import type { MemoryFs } from './memory-fs.ts';
+
+/** The disk's calls by node's own types, which are closer than memfs's. */
+const asNode = (disk: MemoryFs): typeof promises => Object(disk.calls);
 
 /** The code a call refused with. */
 const codeOf = (call: Promise<unknown>) =>
@@ -17,7 +23,7 @@ describe('memoryFs', () => {
     expect(await disk.calls.readFile(`${root}/a.txt`, { encoding: 'utf8' })).toBe('one');
     expect(await disk.calls.readFile(`${root}/a.txt`)).toEqual(Buffer.from('one'));
     disk.write(`${root}/b.bin`, new Uint8Array([1, 2]));
-    expect(await disk.calls.readFile(`${root}/b.bin`, { encoding: null })).toEqual(
+    expect(await asNode(disk).readFile(`${root}/b.bin`, { encoding: null })).toEqual(
       Buffer.from([1, 2]),
     );
   });
@@ -48,7 +54,7 @@ describe('memoryFs', () => {
     await disk.calls.mkdir(`${root}/a/b/c`, { recursive: true });
     expect(disk.names(`${root}/a/b`)).toEqual(['c']);
     disk.write(`${root}/f`, 'x');
-    expect(await codeOf(disk.calls.mkdir(`${root}/f/g`, { recursive: true }))).toBe('EEXIST');
+    expect(await codeOf(disk.calls.mkdir(`${root}/f/g`, { recursive: true }))).toBe('ENOTDIR');
     disk.mkdir(`${root}/d/e`);
     expect(disk.has(`${root}/d/e`)).toBe(true);
   });
@@ -72,7 +78,7 @@ describe('memoryFs', () => {
     expect(disk.text(`${root}/near`)).toBe('here');
     expect(await disk.calls.readlink(`${root}/near`)).toBe('real.txt');
     expect(await codeOf(disk.calls.readlink(`${root}/real.txt`))).toBe('EINVAL');
-    expect(disk.realpath(`${root}/to-real`)).toBe(`${root}/real.txt`);
+    expect(disk.syncCalls.realpathSync(`${root}/to-real`)).toBe(`${root}/real.txt`);
     expect(await disk.calls.realpath(`${root}/near`)).toBe(`${root}/real.txt`);
     expect((await disk.calls.lstat(`${root}/near`)).isSymbolicLink()).toBe(true);
     expect((await disk.calls.stat(`${root}/near`)).isFile()).toBe(true);
@@ -94,7 +100,7 @@ describe('memoryFs', () => {
     await disk.calls.writeFile(`${root}/run`, '#!', { mode: 0o755 });
     disk.link('a', `${root}/l`);
     const file = await disk.calls.stat(`${root}/a`);
-    expect(file).toMatchObject({ mode: 0o100644, size: 4, dev: 1, uid: 0, gid: 0 });
+    expect(file).toMatchObject({ mode: 0o100644, size: 4, dev: 0, uid: 0, gid: 0 });
     expect((await disk.calls.stat(`${root}/run`)).mode).toBe(0o100755);
     expect(await disk.calls.stat(root)).toMatchObject({ mode: 0o40755, size: 0 });
     expect(await disk.calls.lstat(`${root}/l`)).toMatchObject({ mode: 0o120777, size: 1 });
@@ -148,7 +154,7 @@ describe('memoryFs', () => {
     const root = disk.folder();
     disk.mkdir(`${root}/d/e`);
     disk.write(`${root}/d/e/a`, '');
-    expect(await codeOf(disk.calls.rm(`${root}/d`))).toBe('EISDIR');
+    expect(await codeOf(disk.calls.rm(`${root}/d`))).toBe('ERR_FS_EISDIR');
     await disk.calls.rm(`${root}/d`, { recursive: true });
     expect(disk.has(`${root}/d/e/a`)).toBe(false);
     expect(await codeOf(disk.calls.rm(`${root}/none`))).toBe('ENOENT');
@@ -172,9 +178,9 @@ describe('memoryFs', () => {
     expect(disk.names(root)).toEqual(['b']);
     const read = await disk.calls.open(`${root}/b`, 'r');
     const buffer = new Uint8Array(4);
-    expect(await read.read(buffer, 1, 2, 1)).toEqual({ bytesRead: 2 });
+    expect(await read.read(buffer, 1, 2, 1)).toEqual({ bytesRead: 2, buffer });
     expect(new TextDecoder().decode(buffer.subarray(1, 3))).toBe('ne');
-    expect(await read.read(buffer, 0, 4, 3)).toEqual({ bytesRead: 0 });
+    expect(await read.read(buffer, 0, 4, 3)).toEqual({ bytesRead: 0, buffer });
     await read.close();
     expect(disk.text(`${root}/b`)).toBe('one');
     const folder = await disk.calls.open(root, 'r');
@@ -229,17 +235,13 @@ describe('memoryFs, as an app reads and saves', () => {
     disk.write(`${root}/b`, '');
     expect(await disk.calls.readdir(root, { recursive: true })).toEqual(['b', 'd', 'd/a']);
     expect(disk.names(root, true)).toEqual(['b', 'd', 'd/a']);
-    const listed = await disk.calls.readdir(root, { withFileTypes: true, recursive: true });
+    const listed = await asNode(disk).readdir(root, { withFileTypes: true, recursive: true });
     expect(listed).toMatchObject([
       { parentPath: root, name: 'b' },
       { parentPath: root, name: 'd' },
       { parentPath: `${root}/d`, name: 'a' },
     ]);
-    expect(listed.map((each) => typeof each !== 'string' && each.isDirectory())).toEqual([
-      false,
-      true,
-      false,
-    ]);
+    expect(listed.map((each) => each.isDirectory())).toEqual([false, true, false]);
   });
 
   it('copies a file, and refuses to copy over one only when told to', async () => {
@@ -279,13 +281,45 @@ describe('memoryFs, as an app reads and saves', () => {
     expect(disk.has(`${root}/d`)).toBe(false);
   });
 
+  it('refuses a move of a folder into itself, and moves nothing', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.mkdir(`${root}/a/full/x`);
+    disk.write(`${root}/a/f`, 'one');
+    disk.mkdir(`${root}/ab`);
+    disk.link(`${root}/a`, `${root}/to-a`);
+    for (const to of ['a/new', 'a/full', 'a/f', 'to-a/new']) {
+      expect(await codeOf(disk.calls.rename(`${root}/a`, `${root}/${to}`))).toBe('EINVAL');
+      expect(() => disk.syncCalls.renameSync(`${root}/a`, `${root}/${to}`)).toThrow(
+        expect.objectContaining({ code: 'EINVAL' }),
+      );
+    }
+    expect(await codeOf(disk.calls.rename(`${root}/a`, `${root}/a/none/new`))).toBe('ENOENT');
+    expect(disk.names(root, true)).toEqual(['a', 'a/f', 'a/full', 'a/full/x', 'ab', 'to-a']);
+    await disk.calls.rename(`${root}/a`, `${root}/ab/a`);
+    expect(disk.names(`${root}/ab`)).toEqual(['a']);
+  });
+
+  it('changes nothing in a move of a path to itself', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.mkdir(`${root}/a/b`);
+    disk.write(`${root}/f`, 'one');
+    const before = await disk.calls.stat(`${root}/f`);
+    await disk.calls.rename(`${root}/a`, `${root}/a`);
+    disk.syncCalls.renameSync(`${root}/f`, `${root}/f`);
+    expect(disk.names(root, true)).toEqual(['a', 'a/b', 'f']);
+    expect((await disk.calls.stat(`${root}/f`)).ctimeMs).toBe(before.ctimeMs);
+    expect(await codeOf(disk.calls.rename(`${root}/none`, `${root}/none`))).toBe('ENOENT');
+  });
+
   it('saves through the sync calls, and reads a file a piece at a time', async () => {
     const disk = memoryFs();
     const root = disk.folder();
     const { syncCalls } = disk;
     const descriptor = syncCalls.openSync(`${root}/a.tmp`, 'w');
     syncCalls.writeFileSync(descriptor, '{}');
-    syncCalls.fsyncSync();
+    syncCalls.fsyncSync(descriptor);
     syncCalls.closeSync(descriptor);
     syncCalls.renameSync(`${root}/a.tmp`, `${root}/a.json`);
     const pieces: string[] = [];
@@ -319,14 +353,14 @@ describe('memoryFs, as an app reads and saves', () => {
     const disk = memoryFs();
     const root = disk.folder();
     disk.write(`${root}/a`, 'four');
-    disk.touch(`${root}/a`, new Date(5000));
+    disk.syncCalls.utimesSync(`${root}/a`, new Date(5000), new Date(5000));
     const stats = await disk.calls.stat(`${root}/a`, { bigint: true });
     expect(stats).toMatchObject({
       mode: 0o100644n,
       size: 4n,
       mtimeMs: 5000n,
       mtimeNs: 5_000_000_000n,
-      birthtimeMs: BigInt(disk.bornAt(`${root}/a`)),
+      birthtimeMs: BigInt(Math.trunc(disk.syncCalls.statSync(`${root}/a`).birthtimeMs)),
       ctimeNs: expect.any(BigInt),
     });
     expect((await disk.calls.lstat(`${root}/a`, { bigint: true })).ino).toBe(stats.ino);
@@ -352,11 +386,66 @@ describe('memoryFs, as an app reads and saves', () => {
     expect(disk.text(`${root}/a`)).toBe('one');
   });
 
+  it('refuses to make a link where anything is, and changes nothing', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.write(`${root}/file`, 'one');
+    disk.link('gone', `${root}/dangling`);
+    disk.mkdir(`${root}/folder`);
+    for (const name of ['file', 'dangling', 'folder']) {
+      expect(await codeOf(disk.calls.symlink('b', `${root}/${name}`))).toBe('EEXIST');
+      expect(() => disk.syncCalls.symlinkSync('b', `${root}/${name}`)).toThrow(
+        expect.objectContaining({ code: 'EEXIST' }),
+      );
+    }
+    expect(disk.text(`${root}/file`)).toBe('one');
+    expect(await disk.calls.readlink(`${root}/dangling`)).toBe('gone');
+    expect(disk.names(`${root}/folder`)).toEqual([]);
+  });
+
   it('takes away a folder with all under it', () => {
     const disk = memoryFs();
     const root = disk.folder();
     disk.mkdir(`${root}/d/e`);
-    disk.removeAll(`${root}/d`);
+    disk.syncCalls.rmSync(`${root}/d`, { recursive: true });
     expect(disk.names(root)).toEqual([]);
+  });
+
+  it('moves the time of change of a file that loses one of its names', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.write(`${root}/a`, 'one');
+    disk.mkdir(`${root}/d`);
+    const goes = {
+      unlink: () => disk.calls.unlink(`${root}/unlink`),
+      rm: () => disk.calls.rm(`${root}/rm`),
+      rename: () => {
+        disk.write(`${root}/new`, 'two');
+        return disk.calls.rename(`${root}/new`, `${root}/rename`);
+      },
+      'd/a': () => disk.calls.rm(`${root}/d`, { recursive: true }),
+    };
+    for (const [name, go] of Object.entries(goes)) {
+      disk.syncCalls.linkSync(`${root}/a`, `${root}/${name}`);
+      const before = disk.syncCalls.statSync(`${root}/a`).ctimeMs;
+      await go();
+      expect(disk.syncCalls.statSync(`${root}/a`).ctimeMs).toBeGreaterThan(before);
+    }
+    expect(disk.text(`${root}/a`)).toBe('one');
+  });
+});
+
+describe('refused', () => {
+  it('gives what the disk throws for the same refusal', async () => {
+    const disk = memoryFs();
+    const thrown = await disk.calls.readFile('/none').catch((error: unknown) => error);
+    const made = refused('ENOENT', 'open', '/none');
+    expect(made.message).toBe(Reflect.get(Object(thrown), 'message'));
+    expect(made).toMatchObject({
+      errno: -constants.errno.ENOENT,
+      code: 'ENOENT',
+      syscall: 'open',
+      path: '/none',
+    });
   });
 });

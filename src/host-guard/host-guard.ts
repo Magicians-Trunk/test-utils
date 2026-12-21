@@ -2,6 +2,8 @@
  * The host guard for tests. A test file turns it on at its top, so the code under test reaches
  * none of the host's trust (see `@magicians/command-line/host-guard`, which holds the guard and
  * its stand-ins).
+ *
+ * @module host-guard
  */
 import { guardHost as guardRun } from '@magicians/command-line/host-guard';
 

@@ -4,11 +4,9 @@ export default createVitestConfig({
   test: {
     coverage: {
       exclude: [
-        // CI runs it, and it reads the real repository's git history.
-        'src/ci-affected-main.ts',
-        // CI runs them. One reads GitHub, and one reads CI's workflow and the packages.
-        'src/ci-tested-main.ts',
-        'src/ci-test-steps-main.ts',
+        // The bin of the command and its calls of the real git, which a live check runs.
+        'src/affected-packages/bin.ts',
+        'src/affected-packages/git.ts',
       ],
     },
   },
