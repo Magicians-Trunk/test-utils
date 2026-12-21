@@ -11,7 +11,7 @@ function changedDisk() {
   const disk = memoryFs();
   disk.write('/f', 'one');
   vi.setSystemTime(WRITTEN);
-  disk.write('/f', 'two', { flag: 'r+' });
+  disk.syncCalls.writeFileSync('/f', 'two', { flag: 'r+' });
   vi.setSystemTime(CHANGED);
   disk.chmod('/f', 0o600);
   return disk;
@@ -31,10 +31,10 @@ describe('stat of memoryFs', () => {
   it('gives the times of a file as numbers and as dates', async () => {
     const stats = await changedDisk().calls.stat('/f');
     expect(stats).toMatchObject({
-      atimeMs: WRITTEN.getTime(),
+      atimeMs: MADE.getTime(),
       mtimeMs: WRITTEN.getTime(),
       ctimeMs: CHANGED.getTime(),
-      atime: WRITTEN,
+      atime: MADE,
       mtime: WRITTEN,
       ctime: CHANGED,
       birthtime: MADE,
@@ -45,15 +45,15 @@ describe('stat of memoryFs', () => {
   it('gives the times as bigints when asked, with the dates', async () => {
     const [made, written, changed] = [MADE, WRITTEN, CHANGED].map((each) => BigInt(each.getTime()));
     expect(await changedDisk().calls.lstat('/f', { bigint: true })).toMatchObject({
-      atimeMs: written,
-      atimeNs: written! * NS_IN_MS,
+      atimeMs: made,
+      atimeNs: made! * NS_IN_MS,
       mtimeMs: written,
       mtimeNs: written! * NS_IN_MS,
       ctimeMs: changed,
       ctimeNs: changed! * NS_IN_MS,
       birthtimeMs: made,
       birthtimeNs: made! * NS_IN_MS,
-      atime: WRITTEN,
+      atime: MADE,
       mtime: WRITTEN,
       ctime: CHANGED,
       birthtime: MADE,
@@ -64,11 +64,11 @@ describe('stat of memoryFs', () => {
     const disk = changedDisk();
     const times = [0o644, 0o600, 0o644].map((mode) => {
       disk.chmod('/f', mode);
-      return disk.stats('/f').ctimeMs;
+      return disk.syncCalls.statSync('/f').ctimeMs;
     });
     expect(new Set(times).size).toBe(3);
-    expect(times).toEqual(times.toSorted((a, b) => Number(a) - Number(b)));
-    expect(disk.stats('/f').ctime).toEqual(CHANGED);
+    expect(times).toEqual(times.toSorted((a, b) => a - b));
+    expect(disk.syncCalls.statSync('/f').ctime).toEqual(CHANGED);
   });
 
   it('gives a link the size in bytes of where it leads', async () => {
@@ -80,7 +80,7 @@ describe('stat of memoryFs', () => {
   it('gives the date of a change in its own millisecond', () => {
     vi.setSystemTime(ROUNDS_DOWN);
     const disk = memoryFs();
-    const stats = disk.stats('/');
+    const stats = disk.syncCalls.statSync('/');
     expect([stats.ctimeMs, stats.ctime.getTime()]).toEqual([ROUNDS_DOWN, ROUNDS_DOWN]);
   });
 
@@ -89,7 +89,7 @@ describe('stat of memoryFs', () => {
     disk.write('/f', '');
     const changedMs = () => {
       disk.chmod('/f', 0o600);
-      return Number(disk.stats('/f').ctimeMs);
+      return disk.syncCalls.statSync('/f').ctimeMs;
     };
     let last = changedMs();
     let later = 0;
@@ -107,6 +107,6 @@ describe('stat of memoryFs', () => {
     const disk = changedDisk();
     vi.setSystemTime(MADE);
     disk.chmod('/f', 0o644);
-    expect(disk.stats('/f').ctimeMs).toBe(MADE.getTime());
+    expect(disk.syncCalls.statSync('/f').ctimeMs).toBe(MADE.getTime());
   });
 });

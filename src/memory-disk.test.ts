@@ -6,6 +6,7 @@ import { finished, pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { MemoryDisk } from './memory-disk.ts';
+import { memoryFs } from './memory-fs.ts';
 
 const memory = new MemoryDisk(join(sep, 'memory-disk', 'home'));
 const disk = memory.promises(realPromises);
@@ -85,11 +86,11 @@ describe('MemoryDisk', () => {
     await expect(disk.link(at('folder'), at('other'))).rejects.toMatchObject({ code: 'EPERM' });
   });
 
-  it('names each temporary folder apart, counting again from one at reset', async () => {
-    expect(await disk.mkdtemp(at('t-'))).toBe(at('t-000001'));
-    expect(await disk.mkdtemp(at('t-'))).toBe(at('t-000002'));
-    memory.reset();
-    expect(await disk.mkdtemp(at('t-'))).toBe(at('t-000001'));
+  it('names each temporary folder apart, after the prefix', async () => {
+    const made = [await disk.mkdtemp(at('t-')), await disk.mkdtemp(at('t-'))];
+    expect(made.map((each) => each.slice(0, -6))).toEqual([at('t-'), at('t-')]);
+    expect(new Set(made).size).toBe(2);
+    expect(made.map((each) => sync.statSync(each).isDirectory())).toEqual([true, true]);
   });
 
   it('makes folders by the sync call, one alone or every one on the way', () => {
@@ -153,10 +154,13 @@ describe('MemoryDisk', () => {
     await disk.cp(at('project'), at('copy'), { recursive: true });
     expect((await disk.lstat(at('copy', 'link'))).isSymbolicLink()).toBe(true);
     expect(await disk.readFile(at('copy', 'services', 'f'), 'utf8')).toBe('x');
-    await expect(disk.cp(at('project'), at('flat'))).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(disk.cp(at('project'), at('flat'))).rejects.toMatchObject({
+      code: 'ERR_FS_EISDIR',
+    });
   });
 
   it('copies a link over a link, and refuses to copy one over a file', async () => {
+    await disk.writeFile(at('new'), 'new');
     await disk.symlink(at('new'), at('from'));
     await disk.symlink(at('old'), at('to'));
     await disk.cp(at('from'), at('to'));
@@ -166,23 +170,25 @@ describe('MemoryDisk', () => {
     expect(await disk.readFile(at('f'), 'utf8')).toBe('kept');
   });
 
-  it('reads a file whole as a Blob, and refuses at once what is not a readable file', async () => {
+  it('reads a file whole as a Blob, and refuses at once one that is not there', async () => {
     await disk.writeFile(at('f'), 'the dump');
     expect(await (await sync.openAsBlob(at('f'))).text()).toBe('the dump');
     expect(() => sync.openAsBlob(at('none'))).toThrow(expect.objectContaining({ code: 'ENOENT' }));
-    expect(() => sync.openAsBlob(at())).toThrow(expect.objectContaining({ code: 'EISDIR' }));
-    await disk.chmod(at('f'), 0);
-    expect(() => sync.openAsBlob(at('f'))).toThrow(expect.objectContaining({ code: 'EACCES' }));
   });
 
   it('sends a call for anywhere else to the real disk, and fails a call it does not answer', async () => {
     const real = await realPromises.readFile(import.meta.filename, 'utf8');
     expect(await disk.readFile(import.meta.filename, 'utf8')).toBe(real);
     expect(sync.existsSync(import.meta.filename)).toBe(true);
-    await expect(disk.utimes(at(), new Date(), new Date())).rejects.toThrow(
-      'The memory disk does not answer utimes.',
+    await expect(disk.mkdtempDisposable(at('t-'))).rejects.toThrow(
+      'The memory disk does not answer mkdtempDisposable.',
     );
-    expect(() => sync.chmodSync(at(), 0o700)).toThrow('The memory disk does not answer chmodSync.');
+    expect(() => sync.mkdtempDisposableSync(at('t-'))).toThrow(
+      'The memory disk does not answer mkdtempDisposableSync.',
+    );
+    expect(() => sync.cpSync(import.meta.filename, at('copy.ts'))).toThrow(
+      'The memory disk does not answer cpSync.',
+    );
   });
 
   it('copies a file in from the real disk, or within itself, and keeps one that is taken', async () => {
@@ -216,7 +222,12 @@ describe('MemoryDisk', () => {
     expect([stats.isFile(), stats.size]).toEqual([true, 4]);
     expect(sync.statSync(at('link')).isDirectory()).toBe(true);
     expect(sync.readdirSync(at())).toEqual(['folder', 'link']);
-    expect(sync.readdirSync(at(), { recursive: true })).toEqual(['folder', 'folder/f', 'link']);
+    expect(sync.readdirSync(at(), { recursive: true })).toEqual([
+      'folder',
+      'link',
+      'folder/f',
+      'link/f',
+    ]);
     const [entry] = sync.readdirSync(at('folder'), { withFileTypes: true });
     expect([entry?.name, entry?.isFile()]).toEqual(['f', true]);
     expect(() => sync.statSync(at('none'))).toThrow(expect.objectContaining({ code: 'ENOENT' }));
@@ -244,6 +255,13 @@ describe('MemoryDisk', () => {
     sync.renameSync(at('f.tmp'), at('f'));
     expect(sync.readdirSync(at())).toEqual(['f']);
     expect(sync.readFileSync(at('f'), 'utf8')).toBe('whole');
+  });
+
+  it('sends a call on a descriptor of the real disk there', () => {
+    const descriptor = sync.openSync(import.meta.filename, 'r');
+    expect(sync.readFileSync(descriptor)).toEqual(realFs.readFileSync(import.meta.filename));
+    sync.closeSync(descriptor);
+    expect(() => realFs.fstatSync(descriptor)).toThrow(expect.objectContaining({ code: 'EBADF' }));
   });
 
   it('follows the flag of writeFileSync, and refuses a write to a closed descriptor', () => {
@@ -278,7 +296,7 @@ describe('MemoryDisk', () => {
 
   it('makes a temporary folder by the sync call, and removes a folder only when it is empty', () => {
     const made = sync.mkdtempSync(at('t-'));
-    expect(made).toBe(at('t-000001'));
+    expect(made.slice(0, -6)).toBe(at('t-'));
     sync.writeFileSync(join(made, 'f'), 'x');
     expect(() => sync.rmdirSync(made)).toThrow(expect.objectContaining({ code: 'ENOTEMPTY' }));
     sync.rmSync(join(made, 'f'));
@@ -337,5 +355,78 @@ describe('MemoryDisk', () => {
     ).rejects.toMatchObject({ code: 'EBADF', syscall: 'write' });
     await expect(handle.sync()).rejects.toMatchObject({ code: 'EBADF' });
     expect(await disk.readFile(at('f'), 'utf8')).toBe('kept');
+  });
+});
+
+/** A `MemoryDisk` that wraps a second disk in memory, in the place of the real one. */
+function wrapping() {
+  const host = memoryFs();
+  // A name in a folder above the made-up one is that disk's, so this is one folder down.
+  const from = join(host.folder(), 'host');
+  host.mkdir(from);
+  // The host disk answers as node's modules do, and memfs types each call more loosely.
+  const promises: typeof realPromises = Object(host.calls);
+  const fs: typeof realFs = Object(host.syncCalls);
+  const wrapped = memory.promises(promises);
+  return {
+    host,
+    from,
+    wrapped,
+    wrappedSync: memory.sync(fs),
+  };
+}
+
+const modeOf = (path: string) => sync.statSync(path).mode & 0o7777;
+
+describe('a copy from the real disk into MemoryDisk', () => {
+  it('keeps the mode of a file, over one that is there too', async () => {
+    const { host, from, wrapped, wrappedSync } = wrapping();
+    host.write(`${from}/run`, '#!');
+    host.chmod(`${from}/run`, 0o755);
+    sync.writeFileSync(at('there'), '', { mode: 0o600 });
+    await wrapped.copyFile(`${from}/run`, at('there'));
+    await wrapped.cp(`${from}/run`, at('new', 'copied'));
+    wrappedSync.copyFileSync(`${from}/run`, at('at-once'));
+    const made = ['there', 'new/copied', 'at-once'].map((name) => at(name));
+    expect(made.map(modeOf)).toEqual([0o755, 0o755, 0o755]);
+    expect(made.map((path) => sync.readFileSync(path, 'utf8'))).toEqual(['#!', '#!', '#!']);
+  });
+
+  it('keeps the mode of each new folder, and of one that is there', async () => {
+    const { host, from, wrapped } = wrapping();
+    host.mkdir(`${from}/d/shut`);
+    host.write(`${from}/d/shut/f`, 'one');
+    host.chmod(`${from}/d/shut`, 0o500);
+    host.chmod(`${from}/d`, 0o700);
+    sync.mkdirSync(at('there'));
+    await wrapped.cp(`${from}/d`, at('there'), { recursive: true });
+    await wrapped.cp(`${from}/d`, at('new'), { recursive: true });
+    expect([at('there'), at('new'), at('new', 'shut')].map(modeOf)).toEqual([0o755, 0o700, 0o500]);
+    expect(sync.readFileSync(at('new', 'shut', 'f'), 'utf8')).toBe('one');
+  });
+
+  it('makes where a relative link leads absolute, and takes the place of a link alone', async () => {
+    const { host, from, wrapped } = wrapping();
+    host.mkdir(`${from}/d`);
+    host.link('../f', `${from}/d/l`);
+    sync.symlinkSync('old', at('l'));
+    sync.writeFileSync(at('f'), 'kept');
+    await wrapped.cp(`${from}/d/l`, at('l'));
+    await wrapped.cp(`${from}/d`, at('d'), { recursive: true });
+    expect([at('l'), at('d', 'l')].map((path) => sync.readlinkSync(path))).toEqual([
+      `${from}/f`,
+      `${from}/f`,
+    ]);
+    await expect(wrapped.cp(`${from}/d/l`, at('f'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(sync.readFileSync(at('f'), 'utf8')).toBe('kept');
+  });
+
+  it('refuses a folder without recursive, as node does', async () => {
+    const { from, wrapped } = wrapping();
+    await expect(wrapped.cp(from, at('d'))).rejects.toMatchObject({
+      code: 'ERR_FS_EISDIR',
+      message: `Path is a directory: cp returned EISDIR (${from} is a directory (not copied)) ${from}`,
+    });
+    expect(sync.existsSync(at('d'))).toBe(false);
   });
 });

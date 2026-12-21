@@ -55,9 +55,9 @@ describe('memoryFs, by the flags of an open file', () => {
       const file = await disk.calls.open('/f', flag, 0o666);
       await file.writeFile('one');
       expect(disk.text('/f')).toBe('one');
-      expect(disk.stats('/f').mode).toBe(0o100644);
+      expect(disk.syncCalls.statSync('/f').mode).toBe(0o100644);
       disk.syncCalls.openSync('/g', flag, 0o600);
-      expect(disk.stats('/g').mode).toBe(0o100600);
+      expect(disk.syncCalls.statSync('/g').mode).toBe(0o100600);
     },
   );
 
@@ -143,7 +143,7 @@ describe('memoryFs, by the flags of an open file', () => {
     expect(await codeOf(disk.calls.writeFile('/f', 'x', { flag: 'r' }))).toBe('EBADF');
     expect(await codeOf(disk.calls.appendFile('/f', 'x', { flag: 'ax' }))).toBe('EEXIST');
     await disk.calls.appendFile('/log', 'one', { mode: 0o600 });
-    expect(disk.stats('/log').mode).toBe(0o100600);
+    expect(disk.syncCalls.statSync('/log').mode).toBe(0o100600);
   });
 
   it.each([[], [undefined], [null], [-1]])(
@@ -168,14 +168,16 @@ describe('memoryFs, by the flags of an open file', () => {
     const made = await disk.calls.open('/f', O_CREAT | O_EXCL | O_WRONLY, 0o600);
     await made.writeFile('one');
     expect(await codeOf(readOf(made))).toBe('EBADF');
-    expect(disk.stats('/f').mode).toBe(0o100600);
+    expect(disk.syncCalls.statSync('/f').mode).toBe(0o100600);
     expect(await codeOf(disk.calls.open('/f', O_CREAT | O_EXCL | O_WRONLY))).toBe('EEXIST');
     for (const flags of [O_RDONLY, null]) {
       const read = await disk.calls.open('/f', flags);
       expect(await readOf(read)).toBe('one');
       expect(await codeOf(read.writeFile('x'))).toBe('EBADF');
       expect(await codeOf(disk.calls.open('/none', flags))).toBe('ENOENT');
-      expect(disk.syncCalls.openSync('/f', flags)).toEqual(expect.any(Number));
+      expect(Reflect.apply(disk.syncCalls.openSync, undefined, ['/f', flags])).toEqual(
+        expect.any(Number),
+      );
     }
     await (await disk.calls.open('/f', O_WRONLY | O_APPEND)).writeFile('two');
     const both = await disk.calls.open('/f', O_RDWR | O_EXCL);
@@ -201,11 +203,13 @@ describe('memoryFs, by the flags of an open file', () => {
     const { O_CREAT, O_EXCL, O_WRONLY } = constants;
     const disk = memoryFs();
     const flag = O_CREAT | O_EXCL | O_WRONLY;
+    /** Node takes a flag of null, and its types leave that out. */
+    const noFlag: { flag?: string } = Object({ flag: null });
     await disk.calls.writeFile('/f', 'one', { flag });
     expect(await codeOf(disk.calls.writeFile('/f', 'two', { flag }))).toBe('EEXIST');
-    await disk.calls.appendFile('/f', 'two', { flag: null });
+    await disk.calls.appendFile('/f', 'two', noFlag);
     expect(disk.text('/f')).toBe('onetwo');
-    await disk.calls.writeFile('/f', 'three', { flag: null });
+    await disk.calls.writeFile('/f', 'three', noFlag);
     expect(disk.text('/f')).toBe('three');
   });
 
@@ -227,13 +231,13 @@ describe('memoryFs, by the flags of an open file', () => {
     const file = await disk.calls.open('/f', 'w');
     await file.writeFile('abc');
     disk.write('/f', '');
-    const before = disk.stats('/f');
+    const before = disk.syncCalls.statSync('/f');
     await file.writeFile('');
     await disk.calls.appendFile('/f', '');
     await disk.calls.writeFile('/f', '', { flag: 'r' });
     await (await disk.calls.open('/f', 'r')).writeFile(new Uint8Array());
     await (await disk.calls.open('/', 'r')).writeFile('');
-    const after = disk.stats('/f');
+    const after = disk.syncCalls.statSync('/f');
     expect([after.size, after.ctimeMs]).toEqual([0, before.ctimeMs]);
     await file.close();
     expect(await codeOf(file.writeFile(''))).toBe('EBADF');

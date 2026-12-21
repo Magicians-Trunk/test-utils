@@ -1,72 +1,66 @@
 /**
  * A disk in memory under one made-up folder, which a test file puts in the place of `node:fs` and
  * `node:fs/promises`. A call whose path, or for a call of two paths whose second, is under the
- * folder, or is a folder above it or a name in one, works on a `MemoryFs`. There a folder above
- * holds only the way down, unless a test put more in it. Any other call reaches the module it
- * wraps, the real disk in a test. So a test of code that runs on the real disk waits on no disk,
- * reads nothing of the host's folders above it, and still reads the files it ships with.
+ * folder, or is a folder above it or a name in one, works on `memoryNodeFs` of
+ * `@magicians/filesystem`, which answers as node does. There a folder above holds only the way
+ * down, unless a test put more in it. Any other call reaches the module it wraps, the real disk in
+ * a test. So a test of code that runs on the real disk waits on no disk, reads nothing of the
+ * host's folders above it, and still reads the files it ships with.
  *
  *   const disk = new MemoryDisk(join(sep, 'memory-disk'));
  *   vi.mock('node:fs/promises', async (original) => disk.promises(await original()));
  *
- * It answers what `MemoryFs` answers, and the calls of a tool that installs files on top:
- * an append, a hard link, a temporary folder, a copy and a file's copy (from the real disk too), a
- * file written through a handle as a stream, and a file read whole as a Blob. It also answers a
- * look at a folder or a path at once, `readdirSync`, `statSync` and `realpathSync`, and a file read
- * through a callback, for a tool that finds its config by walking up the folders, or reads through
- * graceful-fs. A call it does not answer fails.
+ * `cp`, `copyFile` and `copyFileSync` also copy from the real disk into memory. A call that memory
+ * does not answer fails.
  */
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { Writable } from 'node:stream';
-import { COPYFILE_EXCL, readAs, refused } from './memory-fs-entry.ts';
-import type {
-  ReaddirOptions,
-  ReadOptions,
-  RmOptions,
-  StatOptions,
-  WriteOptions,
-} from './memory-fs-entry.ts';
-import type { OpenFlags } from './memory-fs-open.ts';
-import { MemoryFs } from './memory-fs.ts';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { memoryNodeFs } from '@magicians/filesystem/memory-node-fs';
 
 type Call = (...args: never[]) => unknown;
 type Promises = typeof import('node:fs/promises');
-/** The callback of `readFile` in `node:fs`. */
-type ReadDone = (error: unknown, held?: Buffer | string) => void;
-/** What `statSync` takes: `stat`'s options, and whether a path that is not there throws. */
-type StatSyncOptions = StatOptions & { throwIfNoEntry?: boolean };
-
-/** What `cp` reads of the disk it copies from. */
-interface CopySource {
-  lstat(path: string): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean }>;
-  readlink(path: string): Promise<string>;
-  readFile(path: string): Promise<Uint8Array>;
-  readdir(path: string): Promise<string[]>;
-}
 
 /** What `copyFileSync` reads of the real disk, for a file it copies in. */
 export interface SyncReader {
   /** The bytes of the file at `path`, read at once. */
   readFileSync(path: string | URL): Uint8Array;
+  /** The mode of the file at `path`, read at once. */
+  statSync(path: string | URL): { mode: number } | undefined;
 }
 
-/** The options of `cp` that the disk answers. */
+/** The options of `cp` that a copy from the real disk follows. */
 interface CopyOptions {
   recursive?: boolean;
 }
 
-/** The digits of the count in the name of each temporary folder. */
-const TEMP_DIGITS = 6;
+/** The calls that copy, whose first path can be on the real disk. */
+const COPIES = new Set(['copyFile', 'cp']);
 
 /** The calls whose second argument is a path too, which the disk answers when it holds that path. */
-const TWO_PATHS = new Set(['rename', 'symlink', 'link', 'copyFile', 'cp']);
+const TWO_PATHS = new Set(['rename', 'symlink', 'link', ...COPIES]);
+
+/** A number past every file descriptor of the host. Memory counts its own down from 2 ** 31. */
+const LAST_REAL_DESCRIPTOR = 2 ** 30;
+
+/** The part of a mode that `chmod` sets, without the bits of the kind of entry. */
+const PERMISSIONS = 0o7777;
+
+/** The name of a call's promise form. */
+const plain = (name: string) => name.replace(/Sync$/u, '');
+
+/** What `cp` throws for a folder without `recursive`, as node gives it. */
+const folderNotCopied = (path: string) =>
+  Object.assign(
+    new Error(
+      `Path is a directory: cp returned EISDIR (${path} is a directory (not copied)) ${path}`,
+    ),
+    {
+      code: 'ERR_FS_EISDIR',
+    },
+  );
 
 /** A disk in memory under `root`, made empty with `reset`. */
 export class MemoryDisk {
-  private disk = new MemoryFs();
-  private temps = 0;
-  /** The descriptors of the files the disk opened, which a call on one reaches. */
-  private readonly descriptors = new Set<number>();
+  private disk = memoryNodeFs();
 
   /** The made-up folder the disk holds. */
   readonly root: string;
@@ -78,10 +72,8 @@ export class MemoryDisk {
 
   /** Empties the disk: only its own folder and the folders above it are there. */
   reset(): void {
-    this.disk = new MemoryFs();
-    this.temps = 0;
-    this.descriptors.clear();
-    this.disk.mkdir(this.root);
+    this.disk = memoryNodeFs();
+    this.disk.fs.mkdirSync(this.root, { recursive: true });
   }
 
   /**
@@ -91,7 +83,7 @@ export class MemoryDisk {
    */
   private holds(path: unknown): boolean {
     if (typeof path === 'number') {
-      return this.descriptors.has(path);
+      return path > LAST_REAL_DESCRIPTOR;
     }
     if (typeof path !== 'string' || !isAbsolute(path)) {
       return false;
@@ -111,246 +103,61 @@ export class MemoryDisk {
 
   /** Whether a call is the disk's: its path, or for a call of two paths its second, is held. */
   private answers(name: string, args: unknown[]): boolean {
-    return (
-      this.holds(args[0]) || (TWO_PATHS.has(name.replace(/Sync$/u, '')) && this.holds(args[1]))
-    );
+    return this.holds(args[0]) || (TWO_PATHS.has(plain(name)) && this.holds(args[1]));
   }
 
-  /** Whether anything is at a path, without following a link at its end. */
-  private taken(path: string): boolean {
-    return (
-      this.disk.has(dirname(path)) &&
-      this.disk.names(dirname(path)).includes(relative(dirname(path), path))
-    );
+  /** Puts a file from the real disk at `to`, with its mode, as `copyFile` does with `flags`. */
+  private put(to: string, held: Uint8Array, mode: number, flags = 0): void {
+    const { fs } = this.disk;
+    const exclusive = (flags & fs.constants.COPYFILE_EXCL) !== 0;
+    fs.writeFileSync(to, held, { flag: exclusive ? 'wx' : 'w' });
+    fs.chmodSync(to, mode & PERMISSIONS);
   }
 
-  /** Makes a folder, and with `recursive` those on the way, as `mkdir` does. */
-  private mkdir(path: string, recursive: boolean): void {
-    if (recursive) {
-      this.disk.mkdir(path);
-      return;
+  /** Copies the link `from` on the real disk to `to`, in the place of a link and of nothing else. */
+  private async copyLink(real: Promises, from: string, to: string): Promise<void> {
+    const { fs } = this.disk;
+    const leads = resolve(dirname(from), await real.readlink(from));
+    if (fs.lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      fs.unlinkSync(to);
     }
-    if (this.taken(path)) {
-      throw refused('EEXIST', 'mkdir', path);
+    fs.symlinkSync(leads, to);
+  }
+
+  /** Copies `from` on the real disk to `to`, with `recursive` a folder and all in it, as `cp` does. */
+  private async copyIn(real: Promises, from: string, to: string, options: CopyOptions = {}) {
+    const { fs } = this.disk;
+    const stats = await real.lstat(from);
+    fs.mkdirSync(dirname(to), { recursive: true });
+    if (stats.isDirectory() && options.recursive !== true) {
+      throw folderNotCopied(from);
     }
-    if (!this.disk.has(dirname(path))) {
-      throw refused('ENOENT', 'mkdir', path);
-    }
-    this.disk.mkdir(path);
-  }
-
-  /** A new folder named `prefix` and a count, as `mkdtemp` makes. */
-  private mkdtemp(prefix: string): string {
-    this.temps += 1;
-    const path = `${prefix}${String(this.temps).padStart(TEMP_DIGITS, '0')}`;
-    this.mkdir(path, false);
-    return path;
-  }
-
-  /**
-   * Opens the file at `path`, as `open` does. The write stream of its handle writes each chunk as it
-   * comes, and closes the handle at its end, unless `autoClose` is false. A chunk for a file that went meanwhile goes nowhere, as a write to a removed file does.
-   */
-  private async open(path: string, flags?: OpenFlags, mode?: number) {
-    const file = await this.disk.calls.open(path, flags, mode);
-    return {
-      ...file,
-      createWriteStream: (options?: { autoClose?: boolean }) =>
-        new Writable({
-          autoDestroy: options?.autoClose !== false,
-          write(chunk: Uint8Array, _encoding, written) {
-            file.writeFile(chunk).then(() => written(), written);
-          },
-          destroy(error, destroyed) {
-            file.close().then(() => destroyed(error), destroyed);
-          },
-        }),
-    };
-  }
-
-  /** What a copy reads of the disk that `from` is on: this one, or the real disk. */
-  private source(from: string, real: CopySource): CopySource {
-    if (!this.holds(from)) {
-      return real;
-    }
-    return {
-      lstat: async (path) => this.disk.calls.lstat(path),
-      readlink: async (path) => this.disk.calls.readlink(path),
-      readFile: async (path) => this.disk.bytes(path),
-      readdir: async (path) => this.disk.names(path),
-    };
-  }
-
-  /** Copies `from`, on either disk, to `to` on this one, with `recursive` a folder and all in it. */
-  private async cp(real: CopySource, from: string, to: string, options: CopyOptions = {}) {
-    const source = this.source(from, real);
-    const stats = await source.lstat(from);
     if (stats.isSymbolicLink()) {
-      const leads = await source.readlink(from);
-      // A copy of a link takes the place of a link, and of nothing else.
-      if (this.lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) {
-        this.disk.syncCalls.unlinkSync(to);
-      }
-      this.disk.link(leads, to);
+      await this.copyLink(real, from, to);
       return;
     }
     if (!stats.isDirectory()) {
-      this.disk.write(to, await source.readFile(from));
+      this.put(to, await real.readFile(from), stats.mode);
       return;
     }
-    if (options.recursive !== true) {
-      throw refused('EISDIR', 'cp', from);
+    const made = fs.mkdirSync(to, { recursive: true });
+    for (const name of await real.readdir(from)) {
+      await this.copyIn(real, join(from, name), join(to, name), options);
     }
-    this.disk.mkdir(to);
-    for (const name of await source.readdir(from)) {
-      await this.cp(real, join(from, name), join(to, name), options);
+    // A folder that was there keeps its mode. A new one gets it last, as it can shut out a write.
+    if (made !== undefined) {
+      fs.chmodSync(to, stats.mode & PERMISSIONS);
     }
-  }
-
-  /** Copies the file `from`, on either disk, to `to` on this one, as `copyFile` does. */
-  private async copyFile(real: Promises, from: string | URL, to: string, flags = 0) {
-    if (typeof from === 'string' && this.holds(from)) {
-      await this.disk.calls.copyFile(from, to, flags);
-      return;
-    }
-    if ((flags & COPYFILE_EXCL) !== 0 && this.taken(to)) {
-      throw refused('EEXIST', 'copyfile', to);
-    }
-    this.disk.write(to, await real.readFile(from));
-  }
-
-  /** Copies the file `from`, on either disk, to `to` on this one, as `copyFileSync` does. */
-  private copyFileSync(real: SyncReader, from: string | URL, to: string, flags = 0): void {
-    if (typeof from === 'string' && this.holds(from)) {
-      this.disk.syncCalls.copyFileSync(from, to, flags);
-      return;
-    }
-    if ((flags & COPYFILE_EXCL) !== 0 && this.taken(to)) {
-      throw refused('EEXIST', 'copyfile', to);
-    }
-    this.disk.write(to, real.readFileSync(from));
-  }
-
-  /** The calls of `node:fs/promises` that the disk answers. */
-  private promised(real: Promises): Record<string, Call> {
-    return {
-      ...this.disk.calls,
-      link: async (existing: string, made: string) => this.disk.hardLink(existing, made),
-      mkdtemp: async (prefix: string) => this.mkdtemp(prefix),
-      open: async (path: string, flags?: OpenFlags, mode?: number) => this.open(path, flags, mode),
-      cp: async (from: string, to: string, options?: CopyOptions) =>
-        this.cp(real, from, to, options),
-      copyFile: async (from: string | URL, to: string, flags?: number) =>
-        this.copyFile(real, from, to, flags),
-    };
   }
 
   /**
-   * Reads a file for `readFile`'s callback, once the call has returned, as the system does. The
-   * callback comes last, after the options or in their place.
+   * `real` with each call for the disk answered from `answers`, through `wrap`. A copy from the
+   * real disk is answered from `copies`.
    */
-  private readFile(path: string, options: ReadOptions | ReadDone, done?: ReadDone): void {
-    if (typeof options === 'function') {
-      this.readFile(path, null, options);
-      return;
-    }
-    queueMicrotask(() => this.answerRead(path, options, done!));
-  }
-
-  /** What `statSync` gives, or nothing for a path that is not there with `throwIfNoEntry` off. */
-  private statSync(path: string, options: StatSyncOptions = {}) {
-    if (options.throwIfNoEntry === false && !this.disk.has(path)) {
-      return undefined;
-    }
-    return this.disk.stats(path, options);
-  }
-
-  /** What `lstatSync` gives: a link itself, or nothing for no entry with `throwIfNoEntry` off. */
-  private lstatSync(path: string, options: StatSyncOptions = {}) {
-    if (options.throwIfNoEntry === false && !this.taken(path)) {
-      return undefined;
-    }
-    return this.disk.syncCalls.lstatSync(path, options);
-  }
-
-  /** Removes an empty folder, as `rmdirSync` does. */
-  private rmdirSync(path: string): void {
-    if (this.disk.names(path).length > 0) {
-      throw refused('ENOTEMPTY', 'rmdir', path);
-    }
-    this.disk.removeAll(path);
-  }
-
-  /** Opens a file, and keeps its descriptor so that a call on it reaches the disk. */
-  private openSync(path: string, flags?: OpenFlags, mode?: number): number {
-    const descriptor = this.disk.syncCalls.openSync(path, flags, mode);
-    this.descriptors.add(descriptor);
-    return descriptor;
-  }
-
-  /** Writes a file at a path as its flag says, or through a descriptor the disk opened. */
-  private writeFileSync(at: string | number, held: Uint8Array | string, options?: WriteOptions) {
-    if (typeof at === 'number') {
-      this.disk.syncCalls.writeFileSync(at, held);
-      return;
-    }
-    this.disk.write(at, held, options);
-  }
-
-  /** Gives `done` what a file holds, or why it can't be read. */
-  private answerRead(path: string, options: ReadOptions, done: ReadDone): void {
-    let held: ReturnType<typeof readAs>;
-    try {
-      held = readAs(this.disk.bytes(path), options);
-    } catch (error) {
-      done(error);
-      return;
-    }
-    done(null, held);
-  }
-
-  /** The calls of `node:fs` that the disk answers. */
-  private synchronous(real: SyncReader): Record<string, Call> {
-    return {
-      existsSync: (path: string) => this.disk.has(path),
-      readdirSync: (path: string, options?: ReaddirOptions) => this.disk.listing(path, options),
-      readFile: (path: string, options: ReadOptions | ReadDone, done?: ReadDone) =>
-        this.readFile(path, options, done),
-      statSync: (path: string, options?: StatSyncOptions) => this.statSync(path, options),
-      realpathSync: (path: string) => this.disk.realpath(path),
-      readFileSync: (path: string, options?: ReadOptions) => readAs(this.disk.bytes(path), options),
-      writeFileSync: (at: string | number, held: Uint8Array | string, options?: WriteOptions) =>
-        this.writeFileSync(at, held, options),
-      openSync: (path: string, flags?: OpenFlags, mode?: number) =>
-        this.openSync(path, flags, mode),
-      fsyncSync: (descriptor: number) => this.disk.syncCalls.fsyncSync(descriptor),
-      closeSync: (descriptor: number) => {
-        this.disk.syncCalls.closeSync(descriptor);
-        this.descriptors.delete(descriptor);
-      },
-      renameSync: (from: string, to: string) => this.disk.syncCalls.renameSync(from, to),
-      copyFileSync: (from: string | URL, to: string, flags?: number) =>
-        this.copyFileSync(real, from, to, flags),
-      rmdirSync: (path: string) => this.rmdirSync(path),
-      mkdtempSync: (prefix: string) => this.mkdtemp(prefix),
-      lstatSync: (path: string, options?: StatSyncOptions) => this.lstatSync(path, options),
-      readlinkSync: (path: string) => this.disk.syncCalls.readlinkSync(path),
-      symlinkSync: (to: string, path: string) => this.disk.syncCalls.symlinkSync(to, path),
-      unlinkSync: (path: string) => this.disk.syncCalls.unlinkSync(path),
-      appendFileSync: (path: string, held: Uint8Array | string, options?: WriteOptions) =>
-        this.disk.append(path, held, options),
-      mkdirSync: (path: string, options: { recursive?: boolean } = {}) =>
-        this.mkdir(path, options.recursive === true),
-      rmSync: (path: string, options?: RmOptions) => this.disk.syncCalls.rmSync(path, options),
-      openAsBlob: (path: string) =>
-        Promise.resolve(new Blob([new Uint8Array(this.disk.bytes(path))])),
-    };
-  }
-
-  /** `real` with each call for the disk answered from `answers`, through `wrap`. */
   private routed<Module extends object>(
     real: Module,
-    answers: () => Record<string, Call>,
+    answers: () => object,
+    copies: Record<string, Call>,
     wrap: (answer: () => unknown) => unknown,
   ): Module {
     // The answers are read at each call, so a call after `reset` reaches the new disk.
@@ -364,7 +171,8 @@ export class MemoryDisk {
           return Reflect.apply(call, real, args);
         }
         return wrap(() => {
-          const answer = answers()[name];
+          const copiesIn = COPIES.has(plain(name)) && !this.holds(args[0]);
+          const answer = Reflect.get(copiesIn ? copies : answers(), name);
           if (answer === undefined) {
             throw new Error(`The memory disk does not answer ${name}.`);
           }
@@ -377,19 +185,31 @@ export class MemoryDisk {
 
   /** `node:fs/promises`, with the disk's calls answered from memory. */
   promises(real: Promises): Promises {
+    const copies = {
+      cp: async (from: string, to: string, options?: CopyOptions) =>
+        this.copyIn(real, from, to, options),
+      copyFile: async (from: string | URL, to: string, flags?: number) =>
+        this.put(to, await real.readFile(from), (await real.stat(from)).mode, flags),
+    };
     return this.routed(
       real,
-      () => this.promised(real),
+      () => this.disk.promises,
+      copies,
       async (answer) => answer(),
     );
   }
 
   /** `node:fs`, with the disk's calls answered from memory, its `promises` too. */
   sync<Module extends { promises: Promises } & SyncReader>(real: Module): Module {
+    const copies = {
+      copyFileSync: (from: string | URL, to: string, flags?: number) =>
+        this.put(to, real.readFileSync(from), real.statSync(from)!.mode, flags),
+    };
     // `node:fs` hands out `node:fs/promises` as its `promises`, and so does the disk.
     return this.routed(
       { ...real, promises: this.promises(real.promises) },
-      () => this.synchronous(real),
+      () => this.disk.fs,
+      copies,
       (answer) => answer(),
     );
   }

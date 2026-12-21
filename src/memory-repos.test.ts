@@ -69,7 +69,9 @@ describe('linkedWorktree()', () => {
     expect(memory.text(join(worktree, '.git'))).toBe(`gitdir: ${own}\n`);
     expect(memory.text(join(own, 'HEAD'))).toBe('ref: refs/heads/feature\n');
     expect(memory.text(join(own, 'commondir'))).toBe('../..\n');
-    expect(memory.bytes(join(own, 'index'))).toEqual(memory.bytes(join(repo, '.git', 'index')));
+    expect(await memory.calls.readFile(join(own, 'index'))).toEqual(
+      await memory.calls.readFile(join(repo, '.git', 'index')),
+    );
     expect(await resolveRef({ fs, dir: repo, ref: 'feature' })).toBe(head);
   });
 });

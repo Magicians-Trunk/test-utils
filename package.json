@@ -85,6 +85,7 @@
   },
   "dependencies": {
     "@magicians/command-line": "^0.1.0",
+    "@magicians/filesystem": "^0.2.0",
     "citty": "^0.2.2",
     "isomorphic-git": "^1.44.19",
     "zod": "^4.6.7"
