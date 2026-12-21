@@ -98,13 +98,22 @@ export class OpenFile {
     this.way = way;
   }
 
-  /** Writes `held` where the last write ended, or at the end of a file opened to add to. */
+  /**
+   * Writes `held` where the last write ended, or at the end of a file opened to add to. A write of no
+   * bytes changes nothing, through any flag.
+   */
   write(held: Uint8Array | string): void {
-    if (this.closed || !this.way.writes || this.entry.kind !== 'file') {
+    if (this.closed) {
+      throw refused('EBADF', 'write', this.path);
+    }
+    const added = bytesOf(held);
+    if (added.length === 0) {
+      return;
+    }
+    if (!this.way.writes || this.entry.kind !== 'file') {
       throw refused('EBADF', 'write', this.path);
     }
     const old = this.entry.bytes;
-    const added = bytesOf(held);
     const start = this.way.appends ? old.length : this.position;
     const bytes = new Uint8Array(Math.max(old.length, start + added.length));
     bytes.set(old);

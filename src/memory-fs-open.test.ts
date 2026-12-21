@@ -221,4 +221,25 @@ describe('memoryFs, by the flags of an open file', () => {
       expect(() => call(descriptor)).toThrow(expect.objectContaining({ code: 'EBADF' }));
     }
   });
+
+  it('changes nothing and pads nothing by a write of no bytes, through any flag', async () => {
+    const disk = memoryFs();
+    const file = await disk.calls.open('/f', 'w');
+    await file.writeFile('abc');
+    disk.write('/f', '');
+    const before = disk.stats('/f', { bigint: true });
+    await file.writeFile('');
+    await disk.calls.appendFile('/f', '');
+    await disk.calls.writeFile('/f', '', { flag: 'r' });
+    await (await disk.calls.open('/f', 'r')).writeFile(new Uint8Array());
+    await (await disk.calls.open('/', 'r')).writeFile('');
+    const after = disk.stats('/f', { bigint: true });
+    expect([after.size, after.ctimeMs, after.ctimeNs]).toEqual([
+      0n,
+      before.ctimeMs,
+      before.ctimeNs,
+    ]);
+    await file.close();
+    expect(await codeOf(file.writeFile(''))).toBe('EBADF');
+  });
 });
