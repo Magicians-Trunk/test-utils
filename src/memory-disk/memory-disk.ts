@@ -15,6 +15,8 @@
  * from one disk to the other, and none copies out of memory: each fails. So does a call that memory
  * does not answer. The classes of `node:fs` stay those of the real module. One that opens a path,
  * such as `ReadStream`, opens a path in the folder in memory.
+ *
+ * @module memory-disk
  */
 import { dirname, isAbsolute, normalize, resolve } from 'node:path';
 import { promisify } from 'node:util';

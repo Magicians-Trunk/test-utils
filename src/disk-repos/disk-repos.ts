@@ -2,6 +2,8 @@
  * git repositories on the disk that `node:fs/promises` is, made with isomorphic-git, for the tests
  * of code that reads whole folders from the disk. A test file that puts a disk in memory in the
  * place of `node:fs/promises` has them in memory. No test starts git.
+ *
+ * @module disk-repos
  */
 import * as promises from 'node:fs/promises';
 import { dirname, join } from 'node:path';

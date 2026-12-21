@@ -5,6 +5,8 @@
  *
  *   vi.mock('node:fs/promises', async (original) =>
  *     (await import('@magicians/test-utils/host-disk')).memory.promises(await original()));
+ *
+ * @module host-disk
  */
 import { join, sep } from 'node:path';
 import { MemoryDisk } from '../memory-disk/memory-disk.ts';
