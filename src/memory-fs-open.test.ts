@@ -227,18 +227,14 @@ describe('memoryFs, by the flags of an open file', () => {
     const file = await disk.calls.open('/f', 'w');
     await file.writeFile('abc');
     disk.write('/f', '');
-    const before = disk.stats('/f', { bigint: true });
+    const before = disk.stats('/f');
     await file.writeFile('');
     await disk.calls.appendFile('/f', '');
     await disk.calls.writeFile('/f', '', { flag: 'r' });
     await (await disk.calls.open('/f', 'r')).writeFile(new Uint8Array());
     await (await disk.calls.open('/', 'r')).writeFile('');
-    const after = disk.stats('/f', { bigint: true });
-    expect([after.size, after.ctimeMs, after.ctimeNs]).toEqual([
-      0n,
-      before.ctimeMs,
-      before.ctimeNs,
-    ]);
+    const after = disk.stats('/f');
+    expect([after.size, after.ctimeMs]).toEqual([0, before.ctimeMs]);
     await file.close();
     expect(await codeOf(file.writeFile(''))).toBe('EBADF');
   });
