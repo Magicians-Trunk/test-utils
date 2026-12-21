@@ -8,8 +8,6 @@
 import { memoryFs } from './memory-fs.ts';
 import { memoryRepos } from './memory-repos.ts';
 
-export { TEST_AUTHOR } from './memory-repos.ts';
-
 /** The disk every repository of a test file is on. */
 export const memory = memoryFs();
 
