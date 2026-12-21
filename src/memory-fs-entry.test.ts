@@ -6,6 +6,17 @@ const WRITTEN = new Date('2026-01-01T00:00:01.000Z');
 const CHANGED = new Date('2026-01-01T00:00:02.000Z');
 const NS_IN_MS = 1_000_000n;
 
+/** A disk whose file `/f` was made, written and changed at the three times. */
+function changedDisk() {
+  const disk = memoryFs();
+  disk.write('/f', 'one');
+  vi.setSystemTime(WRITTEN);
+  disk.write('/f', 'two', { flag: 'r+' });
+  vi.setSystemTime(CHANGED);
+  disk.chmod('/f', 0o600);
+  return disk;
+}
+
 describe('stat of memoryFs', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: MADE });
@@ -13,17 +24,6 @@ describe('stat of memoryFs', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  /** A disk whose file `/f` was made, written and changed at the three times. */
-  function changedDisk() {
-    const disk = memoryFs();
-    disk.write('/f', 'one');
-    vi.setSystemTime(WRITTEN);
-    disk.write('/f', 'two', { flag: 'r+' });
-    vi.setSystemTime(CHANGED);
-    disk.chmod('/f', 0o600);
-    return disk;
-  }
 
   it('gives the times of a file as numbers and as dates', async () => {
     const stats = await changedDisk().calls.stat('/f');
