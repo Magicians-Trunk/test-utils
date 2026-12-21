@@ -1,4 +1,5 @@
 /** The command line of `affected-packages`: its options, its help and what it prints. */
+import { relative, sep } from 'node:path';
 import { defineCommand } from '@magicians/command-line/commands';
 import { UsageError } from '@magicians/command-line/errors';
 import { EXIT } from '@magicians/command-line/exit-codes';
@@ -62,6 +63,7 @@ function affected(start: Start, ignored: readonly string[]): Selection {
     files: changedFiles(workspace, range),
     folders: packageFolders(workspace),
     prefix,
+    at: relative(workspace, process.cwd()).split(sep).join('/'),
     ignored,
   });
 }
@@ -96,7 +98,10 @@ const args = {
 function printAffected({
   args: { base, since, ignore = '', json },
 }: CommandContext<typeof args>): void {
-  const selection = affected({ base, since }, ignore.split(','));
+  const selection = affected(
+    { base, since },
+    ignore.split(','),
+  );
   if (json) {
     printJson(selection);
     return;

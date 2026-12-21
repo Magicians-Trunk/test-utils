@@ -119,6 +119,7 @@ describe('affected-packages', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(join(workspace, 'packages', 'notes'));
     await run('--base', 'origin/main');
     expect(git.changedFiles).toHaveBeenCalledExactlyOnceWith(workspace, 'origin/main...HEAD');
+    expect(out).toBe('--filter ...{.} --filter !{../..}\n');
   });
 
   it('selects every package in a workspace whose lockfile names none', async () => {

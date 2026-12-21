@@ -10,8 +10,9 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 
 const BIN = join(import.meta.dirname, '..', 'src', 'affected-packages', 'bin.ts');
-/** The lockfile of a workspace with three packages. */
-const LOCKFILE = "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  one: {}\n  two: {}\n  three: {}\n";
+/** The lockfile of a workspace with four packages, one of them a submodule. */
+const LOCKFILE =
+  "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  one: {}\n  two: {}\n  three: {}\n  part: {}\n";
 
 let folder: string;
 let workspace: string;
@@ -63,13 +64,19 @@ describe('affected-packages with the real git', () => {
     folder = realpathSync(mkdtempSync(join(tmpdir(), 'affected-packages-live-')));
     workspace = join(folder, 'web');
     git('init', '--quiet', '--initial-branch', 'main');
-    write('web/pnpm-workspace.yaml', '');
+    write('web/pnpm-workspace.yaml', "packages: ['*']\n");
+    write('web/package.json', '{ "name": "top", "scripts": { "say": "echo says top" } }');
+    for (const name of ['one', 'two', 'three']) {
+      write(
+        `web/${name}/package.json`,
+        JSON.stringify({ name, scripts: { say: `echo says ${name}` } }),
+      );
+    }
     write('web/pnpm-lock.yaml', LOCKFILE);
     write('web/one/a.ts', 'one\n');
     write('web/three/c.ts', 'three\n');
     first = committed('first');
     git('switch', '--quiet', '--create', 'change');
-    mkdirSync(join(workspace, 'two'));
     renameSync(join(workspace, 'one', 'a.ts'), join(workspace, 'two', 'a.ts'));
     moved = committed('a move from one to two');
     write('web/two/né "b".ts', 'two\n');
@@ -92,12 +99,30 @@ describe('affected-packages with the real git', () => {
     expect(packagesOf('--since', moved)).toEqual(['two']);
   });
 
-  it('prints the arguments, from a folder in the workspace too', () => {
-    expect(run(join(workspace, 'two'), '--since', moved)).toEqual({
-      status: 0,
-      stdout: '--filter ...{./two} --filter !{.}\n',
-      stderr: 'Changed packages and their dependents: two.\n',
-    });
+  it.each(['', 'two', 'three'])(
+    'prints arguments that select the packages where the command runs (%j)',
+    (name) => {
+      const cwd = join(workspace, name);
+      const { stdout } = run(cwd, '--since', moved);
+      const said = execFileSync('vp', ['run', ...stdout.trim().split(' '), 'say'], {
+        cwd,
+        encoding: 'utf8',
+      });
+      expect(said.match(/^says .*$/gmu)).toEqual(['says two']);
+    },
+  );
+
+  it('sees a submodule that is a package, also when git ignores its changes', () => {
+    const before = git('rev-parse', 'HEAD');
+    write('.gitmodules', '[submodule "part"]\n\tpath = web/part\n\turl = ./part\n\tignore = all\n');
+    git('add', '.gitmodules');
+    git('update-index', '--add', '--cacheinfo', `160000,${first},web/part`);
+    git('commit', '--quiet', '--message', 'a submodule');
+    const added = git('rev-parse', 'HEAD');
+    git('update-index', '--cacheinfo', `160000,${moved},web/part`);
+    git('commit', '--quiet', '--message', 'the submodule moves on');
+    expect(packagesOf('--since', added)).toEqual(['part']);
+    git('reset', '--quiet', '--hard', before);
   });
 
   it('selects every package after a commit that is not in the clone', () => {

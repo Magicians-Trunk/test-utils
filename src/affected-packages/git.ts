@@ -23,7 +23,7 @@ export const hasCommit = (folder: string, name: string): boolean =>
 
 /**
  * The files that change in `range`, each by its path from the top of the repository. A move gives
- * its old path and its new one.
+ * its old path and its new one. A submodule gives the path of its folder, whatever its settings say.
  */
 export const changedFiles = (folder: string, range: string): string[] =>
   git(
@@ -32,6 +32,7 @@ export const changedFiles = (folder: string, range: string): string[] =>
     '--name-only',
     '--no-renames',
     '--no-relative',
+    '--ignore-submodules=none',
     '-z',
     '--end-of-options',
     range,

@@ -21,11 +21,13 @@ const DOCS = [
   '!**/plugin/**',
 ];
 
-const affected = (...files: string[]) => selectionOf({ files, folders, prefix: '', ignored: DOCS });
+/** A change in a workspace at the top of its repository, for a command that runs there. */
+const AT_TOP = { folders, prefix: '', at: '', ignored: DOCS };
+
+const affected = (...files: string[]) => selectionOf({ ...AT_TOP, files });
 
 /** The selection for files of a repository whose workspace is its folder `web`. */
-const inFolder = (...files: string[]) =>
-  selectionOf({ files, folders, prefix: 'web/', ignored: DOCS });
+const inFolder = (...files: string[]) => selectionOf({ ...AT_TOP, files, prefix: 'web/' });
 
 describe('selectionOf', () => {
   it('selects the package a changed file is in, with its dependents but never the top folder', () => {
@@ -77,9 +79,7 @@ describe('selectionOf', () => {
   });
 
   it('selects every package when the workspace has none by name', () => {
-    expect(
-      selectionOf({ files: ['src/a.ts'], folders: [], prefix: '', ignored: [] }).selection,
-    ).toBe('every');
+    expect(selectionOf({ ...AT_TOP, files: ['src/a.ts'], folders: [] }).selection).toBe('every');
   });
 });
 
@@ -118,7 +118,7 @@ describe('the ignored changes', () => {
   });
 
   it('are none without patterns, so Markdown selects its package', () => {
-    const change = { files: ['packages/notes/README.md'], folders, prefix: '', ignored: [] };
+    const change = { ...AT_TOP, files: ['packages/notes/README.md'], ignored: [] };
     expect(selectionOf(change).packages).toEqual(['packages/notes']);
   });
 });
@@ -134,5 +134,73 @@ describe('a workspace in a folder of the git repository', () => {
   it('selects every package for a file beside it, unless a pattern matches the file', () => {
     expect(inFolder('packages/notes/src/read.ts').selection).toBe('every');
     expect(inFolder('README.md').selection).toBe('none');
+  });
+});
+
+describe('a command that runs in a folder of the workspace', () => {
+  it.each([
+    ['packages/notes', '...{.}', '!{../..}'],
+    ['packages/notes/src', '...{..}', '!{../../..}'],
+    ['packages', '...{./notes}', '!{..}'],
+    ['services/orders', '...{../../packages/notes}', '!{../..}'],
+  ])('gives each filter from %s, and the packages from the top', (at, changed, top) => {
+    expect(selectionOf({ ...AT_TOP, files: ['packages/notes/a.ts'], at })).toMatchObject({
+      packages: ['packages/notes'],
+      arguments: ['--filter', changed, '--filter', top],
+    });
+  });
+});
+
+describe('a changed package in a folder that a shell or a filter reads in its own way', () => {
+  it.each([
+    'a b',
+    'x --version',
+    'a\tb',
+    'a{b',
+    'a}b',
+    'a*b',
+    'a?b',
+    'a[b',
+    'a]b',
+    'a(b',
+    'a)b',
+    'a,b',
+    'a$b',
+    'a\\b',
+  ])('selects every package for %j', (folder) => {
+    expect(
+      selectionOf({
+        ...AT_TOP,
+        files: [`${folder}/a.ts`, 'packages/notes/a.ts'],
+        folders: ['packages/notes', folder],
+      }),
+    ).toEqual({
+      selection: 'every',
+      reason: `Every package: the name of the folder ${folder} has a character that a filter cannot hold.`,
+      packages: [],
+      arguments: ['-r'],
+    });
+  });
+
+  it.each(['@example/a-b_c.d', 'caf\u00e9', 'cafe\u0301'])(
+    'selects the package for %j',
+    (folder) => {
+      expect(
+        selectionOf({ ...AT_TOP, files: [`${folder}/a.ts`], folders: [folder] }).packages,
+      ).toEqual([folder]);
+    },
+  );
+
+  it('selects only the changed packages when no changed one is in such a folder', () => {
+    expect(
+      selectionOf({ ...AT_TOP, files: ['packages/notes/a.ts'], folders: ['packages/notes', 'a b'] })
+        .packages,
+    ).toEqual(['packages/notes']);
+  });
+});
+
+describe('a submodule', () => {
+  it('that is a package itself selects that package', () => {
+    expect(affected('packages/notes').packages).toEqual(['packages/notes']);
   });
 });
