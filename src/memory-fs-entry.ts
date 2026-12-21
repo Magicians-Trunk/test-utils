@@ -96,7 +96,9 @@ function sizeOf(entry: Entry): number {
  * time, so `atime` is when the entry was last written.
  */
 export function statsOf(entry: Entry, options: StatOptions = {}) {
-  const changedMs = Number(entry.changedNs) / Number(NS_IN_MS);
+  // The count of nanoseconds is past what a number holds, so only its rest under a millisecond is one.
+  const changedMs =
+    Number(entry.changedNs / NS_IN_MS) + Number(entry.changedNs % NS_IN_MS) / Number(NS_IN_MS);
   const common = {
     /** Whether it is a file. */
     isFile: () => entry.kind === 'file',
@@ -106,7 +108,7 @@ export function statsOf(entry: Entry, options: StatOptions = {}) {
     isSymbolicLink: () => entry.kind === 'link',
     atime: new Date(entry.writtenMs),
     mtime: new Date(entry.writtenMs),
-    ctime: new Date(changedMs),
+    ctime: new Date(Math.round(changedMs)),
     birthtime: new Date(entry.bornMs),
   };
   const mode = KIND_BITS[entry.kind] | entry.mode;

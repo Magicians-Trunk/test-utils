@@ -17,6 +17,9 @@ function changedDisk() {
   return disk;
 }
 
+/** A time whose count of nanoseconds, as a number, rounds to under its millisecond. */
+const ROUNDS_DOWN = 1_797_829_981_242;
+
 describe('stat of memoryFs', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: MADE });
@@ -72,5 +75,12 @@ describe('stat of memoryFs', () => {
     const disk = memoryFs();
     disk.link('café', '/l');
     expect((await disk.calls.lstat('/l')).size).toBe(5);
+  });
+
+  it('gives the date of a change in its own millisecond', () => {
+    vi.setSystemTime(ROUNDS_DOWN);
+    const disk = memoryFs();
+    const stats = disk.stats('/');
+    expect([stats.ctimeMs, stats.ctime.getTime()]).toEqual([ROUNDS_DOWN, ROUNDS_DOWN]);
   });
 });
