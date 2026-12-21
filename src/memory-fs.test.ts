@@ -279,6 +279,38 @@ describe('memoryFs, as an app reads and saves', () => {
     expect(disk.has(`${root}/d`)).toBe(false);
   });
 
+  it('refuses a move of a folder into itself, and moves nothing', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.mkdir(`${root}/a/full/x`);
+    disk.write(`${root}/a/f`, 'one');
+    disk.mkdir(`${root}/ab`);
+    disk.link(`${root}/a`, `${root}/to-a`);
+    for (const to of ['a/new', 'a/full', 'a/f', 'to-a/new']) {
+      expect(await codeOf(disk.calls.rename(`${root}/a`, `${root}/${to}`))).toBe('EINVAL');
+      expect(() => disk.syncCalls.renameSync(`${root}/a`, `${root}/${to}`)).toThrow(
+        expect.objectContaining({ code: 'EINVAL' }),
+      );
+    }
+    expect(await codeOf(disk.calls.rename(`${root}/a`, `${root}/a/none/new`))).toBe('ENOENT');
+    expect(disk.names(root, true)).toEqual(['a', 'a/f', 'a/full', 'a/full/x', 'ab', 'to-a']);
+    await disk.calls.rename(`${root}/a`, `${root}/ab/a`);
+    expect(disk.names(`${root}/ab`)).toEqual(['a']);
+  });
+
+  it('changes nothing in a move of a path to itself', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.mkdir(`${root}/a/b`);
+    disk.write(`${root}/f`, 'one');
+    const before = await disk.calls.stat(`${root}/f`);
+    await disk.calls.rename(`${root}/a`, `${root}/a`);
+    disk.syncCalls.renameSync(`${root}/f`, `${root}/f`);
+    expect(disk.names(root, true)).toEqual(['a', 'a/b', 'f']);
+    expect((await disk.calls.stat(`${root}/f`)).ctimeMs).toBe(before.ctimeMs);
+    expect(await codeOf(disk.calls.rename(`${root}/none`, `${root}/none`))).toBe('ENOENT');
+  });
+
   it('saves through the sync calls, and reads a file a piece at a time', async () => {
     const disk = memoryFs();
     const root = disk.folder();
@@ -350,6 +382,23 @@ describe('memoryFs, as an app reads and saves', () => {
     disk.chmod(`${root}/a`, 0o400);
     expect(await codeOf(disk.calls.appendFile(`${root}/a`, 'x'))).toBe('EACCES');
     expect(disk.text(`${root}/a`)).toBe('one');
+  });
+
+  it('refuses to make a link where anything is, and changes nothing', async () => {
+    const disk = memoryFs();
+    const root = disk.folder();
+    disk.write(`${root}/file`, 'one');
+    disk.link('gone', `${root}/dangling`);
+    disk.mkdir(`${root}/folder`);
+    for (const name of ['file', 'dangling', 'folder']) {
+      expect(await codeOf(disk.calls.symlink('b', `${root}/${name}`))).toBe('EEXIST');
+      expect(() => disk.syncCalls.symlinkSync('b', `${root}/${name}`)).toThrow(
+        expect.objectContaining({ code: 'EEXIST' }),
+      );
+    }
+    expect(disk.text(`${root}/file`)).toBe('one');
+    expect(await disk.calls.readlink(`${root}/dangling`)).toBe('gone');
+    expect(disk.names(`${root}/folder`)).toEqual([]);
   });
 
   it('takes away a folder with all under it', () => {

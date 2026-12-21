@@ -59,6 +59,32 @@ describe('MemoryDisk', () => {
     await expect(disk.link(at('none'), at('other'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('shares the bytes, mode and inode of a file between its two names', async () => {
+    await disk.writeFile(at('a'), 'one');
+    await disk.link(at('a'), at('b'));
+    await disk.writeFile(at('a'), 'two');
+    expect(await disk.readFile(at('b'), 'utf8')).toBe('two');
+    await disk.appendFile(at('b'), '!');
+    await disk.chmod(at('b'), 0o600);
+    expect(await disk.readFile(at('a'), 'utf8')).toBe('two!');
+    const [a, b] = [await disk.stat(at('a')), await disk.stat(at('b'))];
+    expect([a.ino, a.mode]).toEqual([b.ino, b.mode]);
+    expect(a.mode & 0o777).toBe(0o600);
+    await disk.rename(at('a'), at('b'));
+    expect(await disk.readdir(at())).toEqual(['a', 'b']);
+    await disk.unlink(at('a'));
+    expect(await disk.readFile(at('b'), 'utf8')).toBe('two!');
+  });
+
+  it('links to the file that a link leads to, and refuses a folder', async () => {
+    await disk.writeFile(at('f'), 'one');
+    await disk.symlink('f', at('near'));
+    await disk.link(at('near'), at('second'));
+    expect((await disk.lstat(at('second'))).ino).toBe((await disk.stat(at('f'))).ino);
+    await disk.mkdir(at('folder'));
+    await expect(disk.link(at('folder'), at('other'))).rejects.toMatchObject({ code: 'EPERM' });
+  });
+
   it('names each temporary folder apart, counting again from one at reset', async () => {
     expect(await disk.mkdtemp(at('t-'))).toBe(at('t-000001'));
     expect(await disk.mkdtemp(at('t-'))).toBe(at('t-000002'));
@@ -128,6 +154,16 @@ describe('MemoryDisk', () => {
     expect((await disk.lstat(at('copy', 'link'))).isSymbolicLink()).toBe(true);
     expect(await disk.readFile(at('copy', 'services', 'f'), 'utf8')).toBe('x');
     await expect(disk.cp(at('project'), at('flat'))).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('copies a link over a link, and refuses to copy one over a file', async () => {
+    await disk.symlink(at('new'), at('from'));
+    await disk.symlink(at('old'), at('to'));
+    await disk.cp(at('from'), at('to'));
+    expect(await disk.readlink(at('to'))).toBe(at('new'));
+    await disk.writeFile(at('f'), 'kept');
+    await expect(disk.cp(at('from'), at('f'))).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await disk.readFile(at('f'), 'utf8')).toBe('kept');
   });
 
   it('reads a file whole as a Blob, and refuses at once what is not a readable file', async () => {
@@ -208,6 +244,21 @@ describe('MemoryDisk', () => {
     sync.renameSync(at('f.tmp'), at('f'));
     expect(sync.readdirSync(at())).toEqual(['f']);
     expect(sync.readFileSync(at('f'), 'utf8')).toBe('whole');
+  });
+
+  it('follows the flag of writeFileSync, and refuses a write to a closed descriptor', () => {
+    sync.writeFileSync(at('f'), 'one', { flag: 'wx' });
+    expect(() => sync.writeFileSync(at('f'), 'two', { flag: 'wx' })).toThrow(
+      expect.objectContaining({ code: 'EEXIST' }),
+    );
+    sync.writeFileSync(at('f'), 'two', { flag: 'a' });
+    sync.writeFileSync(at('f'), '!', { encoding: 'utf8', flag: 'a' });
+    expect(sync.readFileSync(at('f'), 'utf8')).toBe('onetwo!');
+    const descriptor = sync.openSync(at('f'), 'a');
+    sync.closeSync(descriptor);
+    expect(() => sync.writeFileSync(descriptor, 'x')).toThrow(
+      expect.objectContaining({ code: 'EBADF' }),
+    );
   });
 
   it('makes, reads and removes a link by the sync calls, and looks at one that is not there', () => {
