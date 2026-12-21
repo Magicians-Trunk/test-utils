@@ -149,16 +149,20 @@ export class MemoryDisk {
 
   /**
    * Opens the file at `path`, as `open` does. The write stream of its handle writes each chunk as it
-   * comes. A chunk for a file that went meanwhile goes nowhere, as a write to a removed file does.
+   * comes, and closes the handle at its end, unless `autoClose` is false. A chunk for a file that went meanwhile goes nowhere, as a write to a removed file does.
    */
   private async open(path: string, flags?: OpenFlags, mode?: number) {
     const file = await this.disk.calls.open(path, flags, mode);
     return {
       ...file,
-      createWriteStream: () =>
+      createWriteStream: (options?: { autoClose?: boolean }) =>
         new Writable({
+          autoDestroy: options?.autoClose !== false,
           write(chunk: Uint8Array, _encoding, written) {
             file.writeFile(chunk).then(() => written(), written);
+          },
+          destroy(error, destroyed) {
+            file.close().then(() => destroyed(error), destroyed);
           },
         }),
     };

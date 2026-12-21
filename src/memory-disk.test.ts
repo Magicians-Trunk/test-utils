@@ -2,7 +2,7 @@ import * as realFs from 'node:fs';
 import * as realPromises from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { MemoryDisk } from './memory-disk.ts';
@@ -317,5 +317,25 @@ describe('MemoryDisk', () => {
   it("hands out the disk's own calls as node:fs's promises", async () => {
     await sync.promises.writeFile(at('f'), 'promised');
     expect(sync.readFileSync(at('f'), 'utf8')).toBe('promised');
+  });
+
+  it('closes a handle when its write stream ends or fails, unless autoClose is false', async () => {
+    const ended = await disk.open(at('f'), 'w');
+    await pipeline(Readable.from([Buffer.from('one')]), ended.createWriteStream());
+    await expect(ended.writeFile('two')).rejects.toMatchObject({ code: 'EBADF' });
+    const kept = await disk.open(at('f'), 'w');
+    await finished(kept.createWriteStream({ autoClose: false }).end('one'));
+    await kept.writeFile('two');
+    expect(await disk.readFile(at('f'), 'utf8')).toBe('onetwo');
+  });
+
+  it('gives an error of a write stream to its reader', async () => {
+    await disk.writeFile(at('f'), 'kept');
+    const handle = await disk.open(at('f'), 'r');
+    await expect(
+      pipeline(Readable.from([Buffer.from('lost')]), handle.createWriteStream()),
+    ).rejects.toMatchObject({ code: 'EBADF', syscall: 'write' });
+    await expect(handle.sync()).rejects.toMatchObject({ code: 'EBADF' });
+    expect(await disk.readFile(at('f'), 'utf8')).toBe('kept');
   });
 });
