@@ -189,12 +189,21 @@ export class MemoryFs {
     }
   }
 
-  /** Moves what is at a path, and all under it, to another, as `rename` does. */
+  /**
+   * Moves what is at a path, and all under it, to another, as `rename` does. A move of a path to
+   * itself changes nothing, and a folder can't go into itself.
+   */
   private move(from: string, to: string): void {
     const { at, entry } = this.tree.found(from, 'rename', false);
-    this.mayChange(at, 'rename', from);
     const target = this.tree.real(to, 'rename', false);
     const there = this.tree.get(target);
+    if (there === entry) {
+      return;
+    }
+    if (entry.kind === 'folder' && target.startsWith(join(at, sep))) {
+      throw refused('EINVAL', 'rename', to);
+    }
+    this.mayChange(at, 'rename', from);
     if (there?.kind === 'folder' && entry.kind !== 'folder') {
       throw refused('EISDIR', 'rename', to);
     }
