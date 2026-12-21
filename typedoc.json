@@ -2,13 +2,13 @@
   "$schema": "https://typedoc.org/schema.json",
   "name": "@magicians/test-utils reference",
   "entryPoints": [
-    "src/host-guard.ts",
-    "src/memory-fs.ts",
-    "src/memory-disk.ts",
-    "src/memory-repos.ts",
-    "src/test-disk.ts",
-    "src/host-disk.ts",
-    "src/disk-repos.ts"
+    "src/host-guard/host-guard.ts",
+    "src/memory-fs/memory-fs.ts",
+    "src/memory-disk/memory-disk.ts",
+    "src/memory-repos/memory-repos.ts",
+    "src/test-disk/test-disk.ts",
+    "src/host-disk/host-disk.ts",
+    "src/disk-repos/disk-repos.ts"
   ],
   "tsconfig": "tsconfig.build.json",
   "plugin": ["typedoc-plugin-markdown"],

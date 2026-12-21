@@ -13,13 +13,18 @@
  *
  * `cp`, `copyFile` and `copyFileSync` also copy from the real disk into memory. No other call goes
  * from one disk to the other, and none copies out of memory: each fails. So does a call that memory
- * does not answer. The classes of `node:fs`, such as `ReadStream`, stay those of the real module.
+ * does not answer. The classes of `node:fs` stay those of the real module. One that opens a path,
+ * such as `ReadStream`, opens a path in the folder in memory.
+ *
+ * @module memory-disk
  */
 import { dirname, isAbsolute, normalize, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { memoryNodeFs } from '@magicians/filesystem/memory-node-fs';
 import { copyIn, put } from './memory-disk-copies.ts';
 import { isBeside, isIn, pathOf, textOf } from './memory-disk-paths.ts';
+import { streamsOf } from './memory-disk-streams.ts';
+import type { Opened } from './memory-disk-streams.ts';
 import type { CopyOptions } from 'node:fs';
 
 type Call = (...args: never[]) => unknown;
@@ -79,6 +84,9 @@ const ITERATED = new Set(['glob', 'watch']);
 
 /** A number past every file descriptor of the host. Memory counts its own down from 2 ** 31. */
 const LAST_REAL_DESCRIPTOR = 2 ** 30;
+
+/** The calls that give a stream, and the class of each. */
+const STREAM_CLASSES = { createReadStream: 'ReadStream', createWriteStream: 'WriteStream' };
 
 /** What the system puts after the prefix of a temporary folder. */
 const TEMPORARY = 'XXXXXX';
@@ -149,6 +157,9 @@ export class MemoryDisk {
       const makes = pathOf(prefix && `${prefix}${TEMPORARY}`);
       return { held: [this.holds(makes)], args: [prefix, ...args.slice(1)], makes };
     }
+    if (name in STREAM_CLASSES && typeof Reflect.get(Object(second), 'fd') === 'number') {
+      return { held: [Reflect.get(Object(second), 'fd') > LAST_REAL_DESCRIPTOR], args };
+    }
     const [from, to] = [pathOf(first), pathOf(second)];
     if (name === 'symlink') {
       return { held: [this.holds(to)], args: [first, to, ...rest], makes: to };
@@ -182,6 +193,19 @@ export class MemoryDisk {
     ) {
       throw new Error(`The memory disk makes no name beside its folder ${this.root}: ${makes}.`);
     }
+  }
+
+  /** Whether a stream opens what is the disk's. It refuses one that makes a name beside the folder. */
+  private holdsOpened({ path, fd, flags }: Opened): boolean {
+    if (fd !== undefined && fd !== null) {
+      return typeof fd === 'number' && fd > LAST_REAL_DESCRIPTOR;
+    }
+    const makes = pathOf(path);
+    const held = this.holds(makes);
+    if (held) {
+      this.refuseBeside('open', { held: [held], args: [makes, flags], makes });
+    }
+    return held;
   }
 
   /** What answers a call from one disk to the other: a copy into memory, and nothing else. */
@@ -286,13 +310,27 @@ export class MemoryDisk {
       copyFileSync: (from: string, to: string, flags?: number) =>
         put(this.disk.fs, to, real.readFileSync(from), real.statSync(from)!.mode, flags),
     };
+    const streams = streamsOf(
+      real,
+      () => module,
+      (opened) => this.holdsOpened(opened),
+    );
+    const created = Object.fromEntries(
+      Object.entries(STREAM_CLASSES)
+        .filter(([, name]) => name in streams)
+        .map(([call, name]) => [
+          call,
+          (...args: unknown[]) => Reflect.construct(Object(streams[name]), args),
+        ]),
+    );
     // `node:fs` hands out `node:fs/promises` as its `promises`, and so does the disk.
-    return this.wrapped(
-      { ...real, promises: this.promises(real.promises) },
-      () => this.answersAtOnce(),
+    const module: Module = this.wrapped(
+      { ...real, ...streams, promises: this.promises(real.promises) },
+      () => ({ ...this.answersAtOnce(), ...created }),
       copies,
       () => false,
     );
+    return module;
   }
 
   /** Memory's `node:fs`, whose `exists` has the promise form that `promisify` reads on node's. */

@@ -1,6 +1,7 @@
 {
-  // The commands that The Trunk's CI runs by their paths, and the live check, which no test runs.
-  "entry": ["src/*-main.ts", "live/*.live.ts"],
+  // The bin, which the slop check's knip can't find from `dist`. The live checks, which no test
+  // runs, and the config that runs them.
+  "entry": ["src/affected-packages/bin.ts", "live/*.live.ts", "vitest.live.config.ts"],
   "rules": {
     // In The Trunk, the catalog is the root's. A copy out writes each version in its place.
     "catalogReferences": "off",

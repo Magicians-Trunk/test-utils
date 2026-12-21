@@ -3,10 +3,12 @@
  * or waits on a real disk. A test file makes its disk with `memoryFs()` (see `memory-fs.ts`),
  * answers `node:fs/promises` from it, and takes these helpers for it. Each test makes its
  * repositories in a folder of its own on that disk.
+ *
+ * @module memory-repos
  */
 import { dirname, join } from 'node:path';
 import { add, commit, indexPack, init, packObjects, setConfig, writeRef } from 'isomorphic-git';
-import type { MemoryFs } from './memory-fs.ts';
+import type { MemoryFs } from '../memory-fs/memory-fs.ts';
 
 /** Who makes each test commit, and when: always the same, so a commit's id is too. */
 export const TEST_AUTHOR = {

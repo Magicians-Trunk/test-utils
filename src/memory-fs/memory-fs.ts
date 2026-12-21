@@ -3,6 +3,8 @@
  * which answers as node does, with the helpers that a test makes and checks its files with. Its
  * `calls` stand in for `node:fs/promises`, and isomorphic-git takes them in its `fs`. Its
  * `syncCalls` stand in for `node:fs`.
+ *
+ * @module memory-fs
  */
 import { join, sep } from 'node:path';
 import { getSystemErrorMap } from 'node:util';

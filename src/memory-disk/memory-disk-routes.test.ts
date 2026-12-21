@@ -2,7 +2,7 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { recordingDisk } from '../test/recording-disk.ts';
+import { recordingDisk } from '../../test/recording-disk.ts';
 import { MemoryDisk } from './memory-disk.ts';
 
 const ROOT = join(sep, 'memory-disk', 'home');
@@ -297,11 +297,9 @@ Object.assign(given, { [promisify.custom]: promised, note: 'kept' });
 
 describe('what is on the module beside its calls', () => {
   it('keeps the classes of the real module', () => {
-    for (const name of ['Stats', 'Dirent', 'ReadStream', 'WriteStream'] as const) {
+    for (const name of ['Stats', 'Dirent'] as const) {
       expect(sync[name]).toBe(real[name]);
     }
-    host.write(join(OUTSIDE, 'f'), 'one');
-    expect(sync.createReadStream(join(OUTSIDE, 'f'))).toBeInstanceOf(sync.ReadStream);
   });
 
   it('sends realpathSync.native and realpath.native where their path belongs', async () => {
