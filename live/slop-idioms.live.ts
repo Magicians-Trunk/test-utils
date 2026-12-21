@@ -6,13 +6,35 @@
  * one on.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 
+/** The slop check's config, by its path from the repository's root. */
+const CONFIG = join('.aislop', 'config.yml');
+
+/** The nearest folder from `folder` up that holds the slop check's config. */
+function rootFrom(folder: string): string {
+  if (existsSync(join(folder, CONFIG))) {
+    return folder;
+  }
+  if (dirname(folder) === folder) {
+    throw new Error(`No folder above this check holds ${CONFIG}.`);
+  }
+  return rootFrom(dirname(folder));
+}
+
 /** The repository's root, which holds the slop check and its config. */
-const ROOT = join(import.meta.dirname, '..');
+const ROOT = rootFrom(import.meta.dirname);
 /** The exit statuses of a slop check that ran: 0 when it found nothing, and 1 when it found some. */
 const RAN = new Set([0, 1]);
 
@@ -147,7 +169,7 @@ function folderOf(files: Record<string, string>): string {
  */
 function slopChecked(folder: string): Finding[] {
   mkdirSync(join(folder, '.aislop'));
-  copyFileSync(join(ROOT, '.aislop', 'config.yml'), join(folder, '.aislop', 'config.yml'));
+  copyFileSync(join(ROOT, CONFIG), join(folder, CONFIG));
   writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'idioms', type: 'module' }));
   const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(folder) };
   const result = spawnSync('vp', ['exec', 'aislop', 'ci', folder], {
