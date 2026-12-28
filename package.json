@@ -100,7 +100,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@magicians/config": "0.1.0",
+    "@magicians/config": "0.2.0",
     "@types/node": "24.19.1",
     "@vitest/coverage-v8": "5.1.2",
     "aislop": "0.24.0",
