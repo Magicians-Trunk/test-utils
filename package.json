@@ -1,6 +1,6 @@
 {
   "name": "@magicians/test-utils",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Magicians-Trunk/test-utils.git"
