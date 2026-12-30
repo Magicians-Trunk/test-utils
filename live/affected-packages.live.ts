@@ -4,10 +4,10 @@
  * must find a workspace that is a folder of the repository.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { checkFolder, ENDS_IN_TIME } from '@magicians/config/vitest/live-check';
+import { beforeAll, describe, expect, it } from 'vite-plus/test';
 
 const BIN = join(import.meta.dirname, '..', 'src', 'affected-packages', 'bin.ts');
 /** The lockfile of a workspace with four packages, one of them a submodule. */
@@ -28,7 +28,7 @@ function git(...args: string[]): string {
     GIT_COMMITTER_NAME: 'Test',
     GIT_COMMITTER_EMAIL: 'test@example.com',
   };
-  return execFileSync('git', args, { cwd: folder, env, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, { ...ENDS_IN_TIME, cwd: folder, env, encoding: 'utf8' }).trim();
 }
 
 /** Writes a file of the repository. */
@@ -47,6 +47,7 @@ function committed(message: string): string {
 /** Runs the command in a folder, and gives its exit code and what it prints. */
 function run(cwd: string, ...args: string[]) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [BIN, ...args], {
+    ...ENDS_IN_TIME,
     cwd,
     encoding: 'utf8',
   });
@@ -61,7 +62,7 @@ describe('affected-packages with the real git', () => {
   let first: string;
   let moved: string;
   beforeAll(() => {
-    folder = realpathSync(mkdtempSync(join(tmpdir(), 'affected-packages-live-')));
+    folder = checkFolder('affected-packages-live-');
     workspace = join(folder, 'web');
     git('init', '--quiet', '--initial-branch', 'main');
     write('web/pnpm-workspace.yaml', "packages: ['*']\n");
@@ -86,9 +87,6 @@ describe('affected-packages with the real git', () => {
     committed('a change on main');
     git('switch', '--quiet', 'change');
   });
-  afterAll(() => {
-    rmSync(folder, { recursive: true });
-  });
 
   it('reads only what the branch changes since it left its base', () => {
     expect(packagesOf('--base', 'main')).toEqual(['one', 'two']);
@@ -105,6 +103,7 @@ describe('affected-packages with the real git', () => {
       const cwd = join(workspace, name);
       const { stdout } = run(cwd, '--since', moved);
       const said = execFileSync('vp', ['run', ...stdout.trim().split(' '), 'say'], {
+        ...ENDS_IN_TIME,
         cwd,
         encoding: 'utf8',
       });
@@ -139,6 +138,7 @@ describe('affected-packages with the real git', () => {
     rmSync(join(folder, '.git'), { recursive: true });
     const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(folder) };
     const stopped = spawnSync(process.execPath, [BIN, '--base', 'main'], {
+      ...ENDS_IN_TIME,
       cwd: workspace,
       env,
       encoding: 'utf8',

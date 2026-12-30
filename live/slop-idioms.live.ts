@@ -6,18 +6,10 @@
  * one on.
  */
 import { spawnSync } from 'node:child_process';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { checkFolder, ENDS_IN_TIME } from '@magicians/config/vitest/live-check';
+import { beforeAll, describe, expect, it } from 'vite-plus/test';
 
 /** The slop check's config, by its path from the repository's root. */
 const CONFIG = join('.aislop', 'config.yml');
@@ -154,7 +146,7 @@ const SAMPLES: Sample[] = [
 
 /** A new folder in TMPDIR that holds the files given. */
 function folderOf(files: Record<string, string>): string {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'slop-idioms-live-')));
+  const folder = checkFolder('slop-idioms-live-');
   for (const [name, code] of Object.entries(files)) {
     writeFileSync(join(folder, name), code);
   }
@@ -173,6 +165,7 @@ function slopChecked(folder: string): Finding[] {
   writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'idioms', type: 'module' }));
   const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(folder) };
   const result = spawnSync('vp', ['exec', 'aislop', 'ci', folder], {
+    ...ENDS_IN_TIME,
     cwd: ROOT,
     env,
     encoding: 'utf8',
@@ -201,21 +194,15 @@ function rulesOf(findings: Finding[], files: object): string[] {
 }
 
 describe('the slop check keeps the TypeScript idioms', () => {
-  let folder: string | undefined;
   let findings: Finding[];
   beforeAll(() => {
-    folder = folderOf(
+    const folder = folderOf(
       Object.fromEntries([
         ...Object.entries(KEPT),
         ...SAMPLES.flatMap((sample) => Object.entries(sample.files)),
       ]),
     );
     findings = slopChecked(folder);
-  });
-  afterAll(() => {
-    if (folder !== undefined) {
-      rmSync(folder, { recursive: true });
-    }
   });
 
   it.each(SAMPLES)('"$idiom"', (sample) => {
