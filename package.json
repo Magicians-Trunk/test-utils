@@ -91,7 +91,7 @@
     "live:check": "vp test run --config vitest.live.config.ts"
   },
   "dependencies": {
-    "@magicians/command-line": "^0.2.0",
+    "@magicians/command-line": "^0.2.1",
     "@magicians/filesystem": "^0.3.0",
     "citty": "^0.2.2",
     "ignore": "^7.0.14",
